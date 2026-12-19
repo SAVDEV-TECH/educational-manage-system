@@ -102,7 +102,10 @@ export default function TenantFinancePage() {
         slug,
       );
       setNotice(
-        `Payment refunded. Revoked ${res.revokedEnrolmentCount} course enrolment(s).`,
+        `Payment refunded. Revoked ${res.revokedEnrolmentCount} course enrolment(s)` +
+          (res.revokedCertificateCount > 0
+            ? ` and ${res.revokedCertificateCount} issued certificate(s).`
+            : "."),
       );
       await loadFinance();
     } catch (err) {

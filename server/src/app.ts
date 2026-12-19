@@ -6,11 +6,14 @@ import { verifyAccessToken } from "./core/crypto.js";
 import { loadEnv, type AppEnv } from "./core/env.js";
 import { errorHandler, ok } from "./core/envelope.js";
 import { buildTenantMiddleware } from "./core/tenant-context.js";
+import { registerAnalyticsRoutes } from "./modules/analytics/analytics.routes.js";
+import { registerAssessmentRoutes } from "./modules/assessments/assessments.routes.js";
 import { registerAuditRoutes } from "./modules/audit/audit.routes.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { registerCourseRoutes } from "./modules/courses/courses.routes.js";
 import { registerEntitlementRoutes } from "./modules/entitlements/entitlements.routes.js";
 import { registerLearningRoutes } from "./modules/learning/learning.routes.js";
+import { registerNotificationRoutes } from "./modules/notifications/notifications.routes.js";
 import { registerPackageRoutes } from "./modules/packages/packages.routes.js";
 import { registerPaymentRoutes } from "./modules/payments/payments.routes.js";
 import { registerTenantRoutes } from "./modules/tenants/tenants.routes.js";
@@ -92,6 +95,9 @@ export async function buildApp(options: BuildAppOptions) {
       registerPaymentRoutes(v1, options.stores, resolveTenant as never, env);
       registerEntitlementRoutes(v1, options.stores, resolveTenant as never);
       registerLearningRoutes(v1, options.stores, resolveTenant as never, env);
+      registerAssessmentRoutes(v1, options.stores, resolveTenant as never);
+      registerAnalyticsRoutes(v1, options.stores, resolveTenant as never);
+      registerNotificationRoutes(v1, options.stores, resolveTenant as never);
       registerAuditRoutes(v1, options.stores, resolveTenant as never);
     },
     { prefix: "/api/v1" },

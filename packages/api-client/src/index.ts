@@ -4,11 +4,15 @@ import type {
   ApiErrorBody,
   ApiResponse,
   ApproveOfflinePaymentInput,
+  AssessmentAttemptView,
+  AssessmentQuestionView,
+  AssessmentView,
   AssignCourseStaffInput,
   AuditLogQueryInput,
   AuditLogView,
   AuthenticatedUserView,
   AuthTokenResponse,
+  CertificateView,
   CourseAssignmentDetailView,
   CourseCurriculumView,
   CourseEnrolmentView,
@@ -17,17 +21,20 @@ import type {
   CourseModuleView,
   CourseProgressSummaryView,
   CourseView,
+  CreateAssessmentInput,
   CreateAttachmentInput,
   CreateCourseInput,
   CreateLessonInput,
   CreateMediaUploadIntentInput,
   CreateModuleInput,
   CreatePackageInput,
+  CreateQuestionInput,
   CreateReceiptUploadIntentInput,
   CreateTenantInput,
   EntitlementListQueryInput,
   EntitlementSweepResultView,
   EntitlementView,
+  GradeAttemptInput,
   GuardianChildOverviewView,
   GuardianLinkView,
   InitiatePaystackCheckoutInput,
@@ -41,6 +48,8 @@ import type {
   LinkedChildView,
   LoginInput,
   MediaUploadIntentView,
+  NotificationFeedView,
+  NotificationView,
   PaginationMeta,
   PaymentListQueryInput,
   PaymentView,
@@ -49,6 +58,7 @@ import type {
   PlatformTenantListQueryInput,
   PlatformTenantSummaryView,
   PlatformUpdateTenantStatusInput,
+  PublicCertificateVerificationView,
   ReceiptUploadIntentView,
   RefundPaymentInput,
   RegisterInput,
@@ -56,11 +66,14 @@ import type {
   ReorderLessonsInput,
   ReorderModulesInput,
   SignedPlaybackView,
+  SubmitAttemptInput,
   SubmitOfflinePaymentInput,
+  TenantAnalyticsOverviewView,
   TenantMemberView,
   TenantOverviewView,
   TenantView,
   TenantWithRolesView,
+  UpdateAssessmentInput,
   UpdateCourseInput,
   UpdateCourseStatusInput,
   UpdateLessonInput,
@@ -622,6 +635,7 @@ export class EduApiClient {
     payment: PaymentView;
     entitlementRevoked: boolean;
     revokedEnrolmentCount: number;
+    revokedCertificateCount: number;
   }> {
     return this.request(
       `/payments/${paymentId}/refund`,
@@ -699,6 +713,138 @@ export class EduApiClient {
     tenantSlug?: string,
   ): Promise<GuardianChildOverviewView> {
     return this.request(`/learning/guardian/children/${childUserId}/overview`, {}, tenantSlug);
+  }
+
+  // Assessments, Grading, Certificates, Analytics & Notifications (Phase 6)
+  listCourseAssessments(courseId: string, tenantSlug?: string): Promise<AssessmentView[]> {
+    return this.request(`/courses/${courseId}/assessments`, {}, tenantSlug);
+  }
+
+  createCourseAssessment(
+    courseId: string,
+    input: CreateAssessmentInput,
+    tenantSlug?: string,
+  ): Promise<AssessmentView> {
+    return this.request(
+      `/courses/${courseId}/assessments`,
+      { method: "POST", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  updateCourseAssessment(
+    courseId: string,
+    assessmentId: string,
+    input: UpdateAssessmentInput,
+    tenantSlug?: string,
+  ): Promise<AssessmentView> {
+    return this.request(
+      `/courses/${courseId}/assessments/${assessmentId}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  addAssessmentQuestion(
+    courseId: string,
+    assessmentId: string,
+    input: CreateQuestionInput,
+    tenantSlug?: string,
+  ): Promise<AssessmentQuestionView> {
+    return this.request(
+      `/courses/${courseId}/assessments/${assessmentId}/questions`,
+      { method: "POST", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  deleteAssessmentQuestion(
+    courseId: string,
+    assessmentId: string,
+    questionId: string,
+    tenantSlug?: string,
+  ): Promise<{ deleted: boolean; questionId: string }> {
+    return this.request(
+      `/courses/${courseId}/assessments/${assessmentId}/questions/${questionId}`,
+      { method: "DELETE" },
+      tenantSlug,
+    );
+  }
+
+  startAssessmentAttempt(
+    assessmentId: string,
+    tenantSlug?: string,
+  ): Promise<{ attempt: AssessmentAttemptView; questions: AssessmentQuestionView[] }> {
+    return this.request(`/assessments/${assessmentId}/attempts`, { method: "POST" }, tenantSlug);
+  }
+
+  submitAssessmentAttempt(
+    assessmentId: string,
+    attemptId: string,
+    input: SubmitAttemptInput,
+    tenantSlug?: string,
+  ): Promise<AssessmentAttemptView> {
+    return this.request(
+      `/assessments/${assessmentId}/attempts/${attemptId}/submit`,
+      { method: "POST", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  listAssessmentAttempts(
+    assessmentId: string,
+    tenantSlug?: string,
+  ): Promise<AssessmentAttemptView[]> {
+    return this.request(`/assessments/${assessmentId}/attempts`, {}, tenantSlug);
+  }
+
+  gradeAssessmentAttempt(
+    assessmentId: string,
+    attemptId: string,
+    input: GradeAttemptInput,
+    tenantSlug?: string,
+  ): Promise<AssessmentAttemptView> {
+    return this.request(
+      `/assessments/${assessmentId}/attempts/${attemptId}/grade`,
+      { method: "POST", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  claimCourseCertificate(courseId: string, tenantSlug?: string): Promise<CertificateView> {
+    return this.request(
+      `/learning/courses/${courseId}/certificate`,
+      { method: "POST" },
+      tenantSlug,
+    );
+  }
+
+  listMyCertificates(tenantSlug?: string): Promise<CertificateView[]> {
+    return this.request("/certificates/mine", {}, tenantSlug);
+  }
+
+  listTenantCertificates(tenantSlug?: string): Promise<CertificateView[]> {
+    return this.request("/certificates", {}, tenantSlug);
+  }
+
+  verifyCertificate(code: string): Promise<PublicCertificateVerificationView> {
+    return this.request(`/certificates/verify/${encodeURIComponent(code)}`);
+  }
+
+  getTenantAnalytics(tenantSlug?: string): Promise<TenantAnalyticsOverviewView> {
+    return this.request("/analytics/overview", {}, tenantSlug);
+  }
+
+  listNotifications(tenantSlug?: string): Promise<NotificationFeedView> {
+    return this.request("/notifications", {}, tenantSlug);
+  }
+
+  markNotificationRead(notificationId: string, tenantSlug?: string): Promise<NotificationView> {
+    return this.request(`/notifications/${notificationId}/read`, { method: "POST" }, tenantSlug);
+  }
+
+  markAllNotificationsRead(tenantSlug?: string): Promise<{ markedCount: number }> {
+    return this.request("/notifications/read-all", { method: "POST" }, tenantSlug);
   }
 
   // Audit Logs

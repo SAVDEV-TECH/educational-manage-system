@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Badge } from "@edu/ui";
-import type { TenantView } from "@edu/types";
+import { Badge, Button } from "@edu/ui";
+import type { NotificationFeedView, TenantView } from "@edu/types";
+import { createApiClient } from "@/lib/api";
 
 export interface TenantShellProps {
   slug: string;
@@ -13,18 +15,48 @@ export interface TenantShellProps {
 
 export function TenantShell({ slug, tenant, children }: TenantShellProps) {
   const pathname = usePathname();
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [feed, setFeed] = useState<NotificationFeedView | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    createApiClient(slug)
+      .listNotifications(slug)
+      .then((res) => {
+        if (active) setFeed(res);
+      })
+      .catch(() => {
+        // Ignore when unauthenticated
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug, pathname]);
+
+  async function handleMarkAllRead() {
+    try {
+      await createApiClient(slug).markAllNotificationsRead(slug);
+      const refreshed = await createApiClient(slug).listNotifications(slug);
+      setFeed(refreshed);
+    } catch {
+      // Ignore
+    }
+  }
 
   const navItems = [
     { href: `/t/${slug}/dashboard`, label: "Overview" },
     { href: `/t/${slug}/learn`, label: "My Learning" },
-    { href: `/t/${slug}/guardian`, label: "Guardian Portal" },
-    { href: `/t/${slug}/courses`, label: "Courses & Curriculum" },
-    { href: `/t/${slug}/packages`, label: "Packages & Checkout" },
-    { href: `/t/${slug}/admin/finance`, label: "Finance & Payments" },
-    { href: `/t/${slug}/admin/users`, label: "Users & Invitations" },
-    { href: `/t/${slug}/admin/guardians`, label: "Guardian Links" },
-    { href: `/t/${slug}/admin/settings`, label: "Settings & Branding" },
-    { href: `/t/${slug}/admin/audit`, label: "Audit Logs" },
+    { href: `/t/${slug}/assessments`, label: "Assessments" },
+    { href: `/t/${slug}/certificates`, label: "Certificates" },
+    { href: `/t/${slug}/guardian`, label: "Guardian" },
+    { href: `/t/${slug}/courses`, label: "Courses" },
+    { href: `/t/${slug}/packages`, label: "Packages" },
+    { href: `/t/${slug}/admin/finance`, label: "Finance" },
+    { href: `/t/${slug}/admin/analytics`, label: "Analytics" },
+    { href: `/t/${slug}/admin/users`, label: "Users" },
+    { href: `/t/${slug}/admin/guardians`, label: "Links" },
+    { href: `/t/${slug}/admin/settings`, label: "Settings" },
+    { href: `/t/${slug}/admin/audit`, label: "Audit" },
   ];
 
   const primaryColor = tenant?.branding.primaryColor ?? "#0f172a";
@@ -72,12 +104,21 @@ export function TenantShell({ slug, tenant, children }: TenantShellProps) {
               </div>
               <p className="text-xs text-slate-500">
                 {tenant?.branding.tagline ? `${tenant.branding.tagline} • ` : ""}
-                <code>{slug}</code> • {tenant?.currency ?? "NGN"} • {tenant?.timezone ?? "Africa/Lagos"}
+                <code>{slug}</code> • {tenant?.currency ?? "NGN"} •{" "}
+                {tenant?.timezone ?? "Africa/Lagos"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setNotifOpen((o) => !o)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Inbox {feed && feed.unreadCount > 0 ? `(${feed.unreadCount})` : ""}
+            </button>
+
             <Link
               href="/platform"
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
@@ -90,20 +131,57 @@ export function TenantShell({ slug, tenant, children }: TenantShellProps) {
             >
               Switch Account
             </Link>
+
+            {notifOpen && (
+              <div className="absolute top-10 right-0 z-30 w-80 rounded-xl border border-slate-200 bg-white p-4 shadow-lg">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-900">Notifications</span>
+                  {feed && feed.unreadCount > 0 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void handleMarkAllRead()}
+                      className="px-2 py-0.5 text-[11px]"
+                    >
+                      Mark all read
+                    </Button>
+                  )}
+                </div>
+                {!feed || feed.items.length === 0 ? (
+                  <p className="text-xs text-slate-500">No notifications yet.</p>
+                ) : (
+                  <ul className="max-h-64 space-y-2 overflow-y-auto">
+                    {feed.items.slice(0, 10).map((n) => (
+                      <li
+                        key={n.id}
+                        className={`rounded-lg border px-2.5 py-2 text-xs ${
+                          n.readAt
+                            ? "border-slate-100 bg-white text-slate-600"
+                            : "border-indigo-100 bg-indigo-50/60 text-slate-900"
+                        }`}
+                      >
+                        <div className="font-medium">{n.title}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">{n.body}</div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
-        <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-6">
+        <nav className="mx-auto flex max-w-6xl flex-wrap gap-1 px-6 pb-2.5">
           {navItems.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`border-b-2 px-3 py-2.5 text-sm font-medium whitespace-nowrap transition ${
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                   active
-                    ? "border-slate-900 text-slate-900"
-                    : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800"
+                    ? "bg-slate-900 text-white"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
                 {item.label}

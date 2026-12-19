@@ -114,3 +114,22 @@ Base path: `/api/v1`
 - `POST /api/v1/learning/courses/:courseId/lessons/:lessonId/playback` (15-min HMAC-signed Cloudflare Stream playback token + signed R2 attachment URLs)
 - `PUT /api/v1/learning/courses/:courseId/lessons/:lessonId/progress` (update watch time, resume position, completion; continues working during `SOFT_FROZEN`)
 - `GET /api/v1/learning/guardian/children/:childUserId/overview` (strictly linked-child entitlements, course progress, and recent activity)
+
+## Phase 6 Endpoints (Assessments, Grading, Certificates, Analytics & Notifications)
+- `GET /api/v1/courses/:courseId/assessments` (staff get full assessments + answer keys; active enrolled learners get published assessments without answer keys)
+- `POST /api/v1/courses/:courseId/assessments`
+- `PATCH /api/v1/courses/:courseId/assessments/:assessmentId`
+- `POST /api/v1/courses/:courseId/assessments/:assessmentId/questions`
+- `DELETE /api/v1/courses/:courseId/assessments/:assessmentId/questions/:questionId`
+- `POST /api/v1/assessments/:assessmentId/attempts` (starts timed/max-attempt gated attempt)
+- `POST /api/v1/assessments/:assessmentId/attempts/:attemptId/submit` (auto-grades MCQ/True-False; queues Short-Answer for manual grading)
+- `GET /api/v1/assessments/:assessmentId/attempts`
+- `POST /api/v1/assessments/:assessmentId/attempts/:attemptId/grade` (teacher/admin manual grading)
+- `POST /api/v1/learning/courses/:courseId/certificate` (verifies 100% lessons completed + all published assessments passed; issues verifiable certificate)
+- `GET /api/v1/certificates/mine`
+- `GET /api/v1/certificates` (tenant admin/staff view)
+- `GET /api/v1/certificates/verify/:code` (public verification endpoint; reflects `ISSUED` vs `REVOKED` after refund/chargeback)
+- `GET /api/v1/analytics/overview` (tenant revenue, engagement, assessment pass rates, per-course performance)
+- `GET /api/v1/notifications`
+- `POST /api/v1/notifications/:id/read`
+- `POST /api/v1/notifications/read-all`

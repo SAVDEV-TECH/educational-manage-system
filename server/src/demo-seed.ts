@@ -3,7 +3,7 @@ import type { PlatformStores } from "./repositories/contracts.js";
 
 /**
  * Seeds realistic demo data into an in-memory PlatformStores instance so developers
- * can run and explore the full Phases 1–5 web experience locally without PostgreSQL.
+ * can run and explore the full Phases 1–6 web experience locally without PostgreSQL.
  */
 export async function seedInMemoryDemoData(stores: PlatformStores): Promise<void> {
   const passwordHash = hashPassword("Password123!");
@@ -325,6 +325,54 @@ export async function seedInMemoryDemoData(stores: PlatformStores): Promise<void
     completed: true,
     watchedSeconds: 840,
     lastPositionSeconds: 840,
+  });
+
+  // Phase 6: Seed a published WAEC Physics Quiz (MCQ + TRUE_FALSE + SHORT_ANSWER) and welcome notification
+  await stores.assessments.createAssessment({
+    tenantId: acme.id,
+    courseId: physics.id,
+    lessonId: lesson2.id,
+    title: "Kinematics & Circuits Checkpoint",
+    description:
+      "Mixed auto-graded (MCQ / True-False) and teacher-graded (Short Answer) WAEC Physics quiz.",
+    kind: "QUIZ",
+    passScorePercent: 70,
+    timeLimitMinutes: 30,
+    maxAttempts: 3,
+    isPublished: true,
+    createdByUserId: acmeTeacher.id,
+    questions: [
+      {
+        questionType: "MCQ",
+        prompt: "Which of the following is a vector quantity?",
+        options: ["Mass", "Speed", "Displacement", "Temperature"],
+        correctAnswer: "Displacement",
+        points: 10,
+      },
+      {
+        questionType: "TRUE_FALSE",
+        prompt: "According to Ohm's law at constant temperature, V = I × R.",
+        options: ["true", "false"],
+        correctAnswer: "true",
+        points: 10,
+      },
+      {
+        questionType: "SHORT_ANSWER",
+        prompt: "Briefly explain the difference between velocity and speed using a practical example.",
+        options: [],
+        correctAnswer: null,
+        points: 10,
+      },
+    ],
+  });
+
+  await stores.notifications.create({
+    tenantId: acme.id,
+    userId: acmeStudent.id,
+    type: "PAYMENT_APPROVED",
+    title: "Welcome to WAEC Physics Intensive!",
+    body: "Your 60-day pass is active. Complete all 3 lessons and pass the Kinematics & Circuits Checkpoint to claim your verifiable certificate.",
+    metadata: { courseId: physics.id },
   });
 
   // One pending offline bank transfer payment so Finance console has an actionable approval row

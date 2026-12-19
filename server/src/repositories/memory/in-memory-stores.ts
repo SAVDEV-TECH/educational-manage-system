@@ -2,8 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { LessonProgressStatus, PackageCourseSummary, TenantRole } from "@edu/types";
 import { ConflictError, NotFoundError, ValidationError } from "../../core/errors.js";
 import type {
+  AssessmentAttemptRecord,
+  AssessmentQuestionRecord,
+  AssessmentRecord,
+  AssessmentsRepository,
   AuditLogRecord,
   AuditRepository,
+  CertificateRecord,
   CommercialRepository,
   ConsentRecordInput,
   ConsentRepository,
@@ -24,6 +29,8 @@ import type {
   LessonAttachmentRecord,
   LessonProgressRecord,
   MembershipRecord,
+  NotificationRecord,
+  NotificationsRepository,
   PackageSnapshot,
   PaymentRecord,
   PlatformStores,
@@ -55,6 +62,11 @@ export function createInMemoryStores(): PlatformStores {
   const entitlements = new Map<string, EntitlementRecord>(); // key: `${tenantId}:${userId}:${packageId}`
   const courseEnrolments = new Map<string, CourseEnrolmentRecord>(); // key: `${tenantId}:${userId}:${courseId}:${entitlementId}`
   const lessonProgress = new Map<string, LessonProgressRecord>(); // key: `${tenantId}:${userId}:${lessonId}`
+  const assessments = new Map<string, AssessmentRecord>();
+  const assessmentQuestions = new Map<string, AssessmentQuestionRecord>();
+  const assessmentAttempts = new Map<string, AssessmentAttemptRecord>();
+  const certificates = new Map<string, CertificateRecord>(); // key: `${tenantId}:${userId}:${courseId}`
+  const notifications = new Map<string, NotificationRecord>();
   const webhookEvents = new Set<string>();
   const guardianLinks = new Map<string, GuardianLinkRecord>();
   const consents: Array<ConsentRecordInput & { id: string; createdAt: Date }> = [];
@@ -1168,12 +1180,12 @@ export function createInMemoryStores(): PlatformStores {
     async revokeEntitlementByPayment(tenantId, paymentId, reason, now = new Date()) {
       const payment = payments.get(paymentId);
       if (!payment || payment.tenantId !== tenantId) {
-        return { entitlement: null, revokedEnrolmentCount: 0 };
+        return { entitlement: null, revokedEnrolmentCount: 0, revokedCertificateCount: 0 };
       }
       const key = `${tenantId}:${payment.studentUserId}:${payment.packageId}`;
       const ent = entitlements.get(key);
       if (!ent) {
-        return { entitlement: null, revokedEnrolmentCount: 0 };
+        return { entitlement: null, revokedEnrolmentCount: 0, revokedCertificateCount: 0 };
       }
       ent.status = "REVOKED";
       ent.revokedAt = now;
@@ -1181,14 +1193,34 @@ export function createInMemoryStores(): PlatformStores {
       ent.updatedAt = now;
 
       let revokedEnrolmentCount = 0;
+      const affectedCourseIds = new Set<string>(ent.courseIds);
       for (const enr of courseEnrolments.values()) {
-        if (enr.tenantId === tenantId && enr.entitlementId === ent.id && enr.status !== "REVOKED") {
-          enr.status = "REVOKED";
-          enr.revokedAt = now;
-          revokedEnrolmentCount += 1;
+        if (enr.tenantId === tenantId && enr.entitlementId === ent.id) {
+          affectedCourseIds.add(enr.courseId);
+          if (enr.status !== "REVOKED") {
+            enr.status = "REVOKED";
+            enr.revokedAt = now;
+            revokedEnrolmentCount += 1;
+          }
         }
       }
-      return { entitlement: hydrateEntitlement(ent), revokedEnrolmentCount };
+
+      let revokedCertificateCount = 0;
+      for (const cert of certificates.values()) {
+        if (
+          cert.tenantId === tenantId &&
+          cert.userId === payment.studentUserId &&
+          cert.status === "ISSUED" &&
+          (cert.entitlementId === ent.id || affectedCourseIds.has(cert.courseId))
+        ) {
+          cert.status = "REVOKED";
+          cert.revokedAt = now;
+          cert.revokedReason = reason;
+          revokedCertificateCount += 1;
+        }
+      }
+
+      return { entitlement: hydrateEntitlement(ent), revokedEnrolmentCount, revokedCertificateCount };
     },
 
     async listEntitlementsForTenant(tenantId, filter) {
@@ -1207,6 +1239,20 @@ export function createInMemoryStores(): PlatformStores {
       const out: CourseEnrolmentRecord[] = [];
       for (const enr of courseEnrolments.values()) {
         if (enr.tenantId !== tenantId || enr.userId !== userId) continue;
+        const c = courses.get(enr.courseId);
+        out.push({
+          ...enr,
+          courseTitle: c?.title ?? enr.courseTitle,
+          courseSlug: c?.slug ?? enr.courseSlug,
+        });
+      }
+      return out.sort((a, b) => b.enrolledAt.getTime() - a.enrolledAt.getTime());
+    },
+
+    async listEnrolmentsForTenant(tenantId) {
+      const out: CourseEnrolmentRecord[] = [];
+      for (const enr of courseEnrolments.values()) {
+        if (enr.tenantId !== tenantId) continue;
         const c = courses.get(enr.courseId);
         out.push({
           ...enr,
@@ -1329,6 +1375,312 @@ export function createInMemoryStores(): PlatformStores {
         .sort((a, b) => b.lastAccessedAt.getTime() - a.lastAccessedAt.getTime())
         .map((p) => ({ ...p }));
     },
+    async listProgressForTenant(tenantId) {
+      return [...lessonProgress.values()]
+        .filter((p) => p.tenantId === tenantId)
+        .sort((a, b) => b.lastAccessedAt.getTime() - a.lastAccessedAt.getTime())
+        .map((p) => ({ ...p }));
+    },
+  };
+
+  function hydrateAssessment(a: AssessmentRecord): AssessmentRecord {
+    const qs = [...assessmentQuestions.values()]
+      .filter((q) => q.tenantId === a.tenantId && q.assessmentId === a.id)
+      .sort((x, y) => x.position - y.position || x.createdAt.getTime() - y.createdAt.getTime())
+      .map((q) => ({ ...q, options: [...q.options] }));
+    return { ...a, questions: qs };
+  }
+
+  function hydrateAttempt(att: AssessmentAttemptRecord): AssessmentAttemptRecord {
+    const a = assessments.get(att.assessmentId);
+    const u = users.get(att.userId);
+    return {
+      ...att,
+      assessmentTitle: a?.title ?? att.assessmentTitle,
+      userEmail: u?.email ?? att.userEmail,
+      userFullName: u?.fullName ?? att.userFullName,
+      answers: { ...att.answers },
+      questionScores: { ...att.questionScores },
+    };
+  }
+
+  function hydrateCertificate(c: CertificateRecord): CertificateRecord {
+    const t = tenants.get(c.tenantId);
+    const u = users.get(c.userId);
+    const course = courses.get(c.courseId);
+    return {
+      ...c,
+      tenantName: t?.name ?? c.tenantName,
+      userEmail: u?.email ?? c.userEmail,
+      userFullName: u?.fullName ?? c.userFullName,
+      courseTitle: course?.title ?? c.courseTitle,
+    };
+  }
+
+  const assessmentsRepo: AssessmentsRepository = {
+    async listAssessmentsForCourse(tenantId, courseId) {
+      return [...assessments.values()]
+        .filter((a) => a.tenantId === tenantId && a.courseId === courseId)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .map(hydrateAssessment);
+    },
+    async listAssessmentsForTenant(tenantId) {
+      return [...assessments.values()]
+        .filter((a) => a.tenantId === tenantId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map(hydrateAssessment);
+    },
+    async findAssessmentByIdForTenant(tenantId, assessmentId) {
+      const a = assessments.get(assessmentId);
+      if (!a || a.tenantId !== tenantId) return null;
+      return hydrateAssessment(a);
+    },
+    async createAssessment(input) {
+      const now = new Date();
+      const record: AssessmentRecord = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        courseId: input.courseId,
+        lessonId: input.lessonId,
+        title: input.title,
+        description: input.description,
+        kind: input.kind,
+        passScorePercent: input.passScorePercent,
+        timeLimitMinutes: input.timeLimitMinutes,
+        maxAttempts: input.maxAttempts,
+        isPublished: input.isPublished,
+        createdByUserId: input.createdByUserId,
+        questions: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      assessments.set(record.id, record);
+
+      if (input.questions && input.questions.length > 0) {
+        input.questions.forEach((q, idx) => {
+          const qRec: AssessmentQuestionRecord = {
+            id: randomUUID(),
+            tenantId: input.tenantId,
+            assessmentId: record.id,
+            questionType: q.questionType,
+            prompt: q.prompt,
+            options: [...q.options],
+            correctAnswer: q.correctAnswer,
+            points: q.points,
+            position: idx,
+            createdAt: now,
+          };
+          assessmentQuestions.set(qRec.id, qRec);
+        });
+      }
+      return hydrateAssessment(record);
+    },
+    async updateAssessment(tenantId, assessmentId, patch) {
+      const a = assessments.get(assessmentId);
+      if (!a || a.tenantId !== tenantId) throw new NotFoundError("Assessment not found");
+      if (patch.title !== undefined) a.title = patch.title;
+      if (patch.description !== undefined) a.description = patch.description;
+      if (patch.kind !== undefined) a.kind = patch.kind;
+      if (patch.passScorePercent !== undefined) a.passScorePercent = patch.passScorePercent;
+      if (patch.timeLimitMinutes !== undefined) a.timeLimitMinutes = patch.timeLimitMinutes;
+      if (patch.maxAttempts !== undefined) a.maxAttempts = patch.maxAttempts;
+      if (patch.isPublished !== undefined) a.isPublished = patch.isPublished;
+      a.updatedAt = new Date();
+      return hydrateAssessment(a);
+    },
+    async addQuestion(input) {
+      const a = assessments.get(input.assessmentId);
+      if (!a || a.tenantId !== input.tenantId) throw new NotFoundError("Assessment not found");
+      const existing = [...assessmentQuestions.values()].filter(
+        (q) => q.tenantId === input.tenantId && q.assessmentId === input.assessmentId,
+      );
+      const nextPos = existing.reduce((max, q) => Math.max(max, q.position), -1) + 1;
+      const qRec: AssessmentQuestionRecord = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        assessmentId: input.assessmentId,
+        questionType: input.questionType,
+        prompt: input.prompt,
+        options: [...input.options],
+        correctAnswer: input.correctAnswer,
+        points: input.points,
+        position: nextPos,
+        createdAt: new Date(),
+      };
+      assessmentQuestions.set(qRec.id, qRec);
+      return { ...qRec, options: [...qRec.options] };
+    },
+    async deleteQuestion(tenantId, assessmentId, questionId) {
+      const q = assessmentQuestions.get(questionId);
+      if (!q || q.tenantId !== tenantId || q.assessmentId !== assessmentId) {
+        throw new NotFoundError("Question not found");
+      }
+      assessmentQuestions.delete(questionId);
+    },
+
+    async createAttempt(input) {
+      const a = assessments.get(input.assessmentId);
+      const u = users.get(input.userId);
+      const record: AssessmentAttemptRecord = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        assessmentId: input.assessmentId,
+        assessmentTitle: a?.title ?? "",
+        courseId: input.courseId,
+        userId: input.userId,
+        userEmail: u?.email ?? "",
+        userFullName: u?.fullName ?? "",
+        attemptNumber: input.attemptNumber,
+        status: "IN_PROGRESS",
+        answers: {},
+        questionScores: {},
+        earnedPoints: 0,
+        totalPoints: input.totalPoints,
+        scorePercent: 0,
+        passed: false,
+        feedback: null,
+        gradedByUserId: null,
+        startedAt: new Date(),
+        expiresAt: input.expiresAt,
+        submittedAt: null,
+        gradedAt: null,
+      };
+      assessmentAttempts.set(record.id, record);
+      return hydrateAttempt(record);
+    },
+    async findAttemptByIdForTenant(tenantId, attemptId) {
+      const att = assessmentAttempts.get(attemptId);
+      if (!att || att.tenantId !== tenantId) return null;
+      return hydrateAttempt(att);
+    },
+    async listAttemptsForAssessment(tenantId, assessmentId, userId) {
+      return [...assessmentAttempts.values()]
+        .filter(
+          (att) =>
+            att.tenantId === tenantId &&
+            att.assessmentId === assessmentId &&
+            (!userId || att.userId === userId),
+        )
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        .map(hydrateAttempt);
+    },
+    async listAttemptsForTenant(tenantId) {
+      return [...assessmentAttempts.values()]
+        .filter((att) => att.tenantId === tenantId)
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        .map(hydrateAttempt);
+    },
+    async updateAttempt(tenantId, attemptId, patch) {
+      const att = assessmentAttempts.get(attemptId);
+      if (!att || att.tenantId !== tenantId) throw new NotFoundError("Attempt not found");
+      if (patch.status !== undefined) att.status = patch.status;
+      if (patch.answers !== undefined) att.answers = { ...patch.answers };
+      if (patch.questionScores !== undefined) att.questionScores = { ...patch.questionScores };
+      if (patch.earnedPoints !== undefined) att.earnedPoints = patch.earnedPoints;
+      if (patch.totalPoints !== undefined) att.totalPoints = patch.totalPoints;
+      if (patch.scorePercent !== undefined) att.scorePercent = patch.scorePercent;
+      if (patch.passed !== undefined) att.passed = patch.passed;
+      if (patch.feedback !== undefined) att.feedback = patch.feedback;
+      if (patch.gradedByUserId !== undefined) att.gradedByUserId = patch.gradedByUserId;
+      if (patch.submittedAt !== undefined) att.submittedAt = patch.submittedAt;
+      if (patch.gradedAt !== undefined) att.gradedAt = patch.gradedAt;
+      return hydrateAttempt(att);
+    },
+
+    async issueCertificate(input) {
+      const key = `${input.tenantId}:${input.userId}:${input.courseId}`;
+      const existing = certificates.get(key);
+      if (existing && existing.status === "ISSUED") {
+        return hydrateCertificate(existing);
+      }
+      const t = tenants.get(input.tenantId);
+      const u = users.get(input.userId);
+      const c = courses.get(input.courseId);
+      if (existing) {
+        existing.status = "ISSUED";
+        existing.entitlementId = input.entitlementId;
+        existing.issuedAt = new Date();
+        existing.revokedAt = null;
+        existing.revokedReason = null;
+        return hydrateCertificate(existing);
+      }
+      const created: CertificateRecord = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        tenantName: t?.name ?? "",
+        userId: input.userId,
+        userEmail: u?.email ?? "",
+        userFullName: u?.fullName ?? "",
+        courseId: input.courseId,
+        courseTitle: c?.title ?? "",
+        entitlementId: input.entitlementId,
+        certificateCode: input.certificateCode,
+        status: "ISSUED",
+        issuedAt: new Date(),
+        revokedAt: null,
+        revokedReason: null,
+      };
+      certificates.set(key, created);
+      return hydrateCertificate(created);
+    },
+    async findCertificateByCode(code) {
+      for (const cert of certificates.values()) {
+        if (cert.certificateCode.toUpperCase() === code.toUpperCase()) {
+          return hydrateCertificate(cert);
+        }
+      }
+      return null;
+    },
+    async listCertificatesForTenant(tenantId, userId) {
+      return [...certificates.values()]
+        .filter((c) => c.tenantId === tenantId && (!userId || c.userId === userId))
+        .sort((a, b) => b.issuedAt.getTime() - a.issuedAt.getTime())
+        .map(hydrateCertificate);
+    },
+  };
+
+  const notificationsRepo: NotificationsRepository = {
+    async create(input) {
+      const rec: NotificationRecord = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        userId: input.userId,
+        type: input.type,
+        title: input.title,
+        body: input.body,
+        metadata: input.metadata ?? {},
+        readAt: null,
+        createdAt: new Date(),
+      };
+      notifications.set(rec.id, rec);
+      return { ...rec };
+    },
+    async listForUser(tenantId, userId, limit = 50) {
+      return [...notifications.values()]
+        .filter((n) => n.tenantId === tenantId && n.userId === userId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, limit)
+        .map((n) => ({ ...n }));
+    },
+    async markRead(tenantId, userId, notificationId) {
+      const n = notifications.get(notificationId);
+      if (!n || n.tenantId !== tenantId || n.userId !== userId) {
+        throw new NotFoundError("Notification not found");
+      }
+      if (!n.readAt) n.readAt = new Date();
+      return { ...n };
+    },
+    async markAllRead(tenantId, userId) {
+      const now = new Date();
+      let count = 0;
+      for (const n of notifications.values()) {
+        if (n.tenantId === tenantId && n.userId === userId && !n.readAt) {
+          n.readAt = now;
+          count += 1;
+        }
+      }
+      return count;
+    },
   };
 
   const consentRepo: ConsentRepository = {
@@ -1403,6 +1755,8 @@ export function createInMemoryStores(): PlatformStores {
     courses: courseRepo,
     commercial: commercialRepo,
     learning: learningRepo,
+    assessments: assessmentsRepo,
+    notifications: notificationsRepo,
     consents: consentRepo,
     audit: auditRepo,
   };

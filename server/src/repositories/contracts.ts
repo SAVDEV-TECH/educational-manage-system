@@ -1,4 +1,7 @@
 import type {
+  AssessmentKind,
+  AttemptStatus,
+  CertificateStatus,
   CourseLevel,
   CourseStatus,
   EnrolmentStatus,
@@ -6,11 +9,13 @@ import type {
   LessonContentType,
   LessonProgressStatus,
   MediaStorageProvider,
+  NotificationType,
   PackageAccessMode,
   PackageCourseSummary,
   PaymentMethod,
   PaymentStatus,
   PlatformRole,
+  QuestionType,
   TenantRole,
   TenantStatus,
   VideoProvider,
@@ -676,9 +681,14 @@ export interface CommercialRepository {
     paymentId: string,
     reason: string,
     now?: Date,
-  ): Promise<{ entitlement: EntitlementRecord | null; revokedEnrolmentCount: number }>;
+  ): Promise<{
+    entitlement: EntitlementRecord | null;
+    revokedEnrolmentCount: number;
+    revokedCertificateCount: number;
+  }>;
   listEntitlementsForTenant(tenantId: string, filter?: EntitlementFilter): Promise<EntitlementRecord[]>;
   listEnrolmentsForUser(tenantId: string, userId: string): Promise<CourseEnrolmentRecord[]>;
+  listEnrolmentsForTenant(tenantId: string): Promise<CourseEnrolmentRecord[]>;
   sweepExpiredEntitlements(options?: {
     tenantId?: string;
     now?: Date;
@@ -726,6 +736,204 @@ export interface LearningRepository {
     courseId: string,
   ): Promise<LessonProgressRecord[]>;
   listProgressForUser(tenantId: string, userId: string): Promise<LessonProgressRecord[]>;
+  listProgressForTenant(tenantId: string): Promise<LessonProgressRecord[]>;
+}
+
+export interface AssessmentQuestionRecord {
+  id: string;
+  tenantId: string;
+  assessmentId: string;
+  questionType: QuestionType;
+  prompt: string;
+  options: string[];
+  correctAnswer: string | null;
+  points: number;
+  position: number;
+  createdAt: Date;
+}
+
+export interface AssessmentRecord {
+  id: string;
+  tenantId: string;
+  courseId: string;
+  lessonId: string | null;
+  title: string;
+  description: string | null;
+  kind: AssessmentKind;
+  passScorePercent: number;
+  timeLimitMinutes: number | null;
+  maxAttempts: number;
+  isPublished: boolean;
+  createdByUserId: string;
+  questions: AssessmentQuestionRecord[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface AssessmentPatch {
+  title?: string;
+  description?: string | null;
+  kind?: AssessmentKind;
+  passScorePercent?: number;
+  timeLimitMinutes?: number | null;
+  maxAttempts?: number;
+  isPublished?: boolean;
+}
+
+export interface AssessmentAttemptRecord {
+  id: string;
+  tenantId: string;
+  assessmentId: string;
+  assessmentTitle: string;
+  courseId: string;
+  userId: string;
+  userEmail: string;
+  userFullName: string;
+  attemptNumber: number;
+  status: AttemptStatus;
+  answers: Record<string, string>;
+  questionScores: Record<string, number>;
+  earnedPoints: number;
+  totalPoints: number;
+  scorePercent: number;
+  passed: boolean;
+  feedback: string | null;
+  gradedByUserId: string | null;
+  startedAt: Date;
+  expiresAt: Date | null;
+  submittedAt: Date | null;
+  gradedAt: Date | null;
+}
+
+export interface CertificateRecord {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  userId: string;
+  userEmail: string;
+  userFullName: string;
+  courseId: string;
+  courseTitle: string;
+  entitlementId: string | null;
+  certificateCode: string;
+  status: CertificateStatus;
+  issuedAt: Date;
+  revokedAt: Date | null;
+  revokedReason: string | null;
+}
+
+export interface NotificationRecord {
+  id: string;
+  tenantId: string;
+  userId: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  metadata: Record<string, unknown>;
+  readAt: Date | null;
+  createdAt: Date;
+}
+
+export interface AssessmentsRepository {
+  listAssessmentsForCourse(tenantId: string, courseId: string): Promise<AssessmentRecord[]>;
+  listAssessmentsForTenant(tenantId: string): Promise<AssessmentRecord[]>;
+  findAssessmentByIdForTenant(tenantId: string, assessmentId: string): Promise<AssessmentRecord | null>;
+  createAssessment(input: {
+    tenantId: string;
+    courseId: string;
+    lessonId: string | null;
+    title: string;
+    description: string | null;
+    kind: AssessmentKind;
+    passScorePercent: number;
+    timeLimitMinutes: number | null;
+    maxAttempts: number;
+    isPublished: boolean;
+    createdByUserId: string;
+    questions?: Array<{
+      questionType: QuestionType;
+      prompt: string;
+      options: string[];
+      correctAnswer: string | null;
+      points: number;
+    }>;
+  }): Promise<AssessmentRecord>;
+  updateAssessment(
+    tenantId: string,
+    assessmentId: string,
+    patch: AssessmentPatch,
+  ): Promise<AssessmentRecord>;
+  addQuestion(input: {
+    tenantId: string;
+    assessmentId: string;
+    questionType: QuestionType;
+    prompt: string;
+    options: string[];
+    correctAnswer: string | null;
+    points: number;
+  }): Promise<AssessmentQuestionRecord>;
+  deleteQuestion(tenantId: string, assessmentId: string, questionId: string): Promise<void>;
+
+  createAttempt(input: {
+    tenantId: string;
+    assessmentId: string;
+    courseId: string;
+    userId: string;
+    attemptNumber: number;
+    totalPoints: number;
+    expiresAt: Date | null;
+  }): Promise<AssessmentAttemptRecord>;
+  findAttemptByIdForTenant(
+    tenantId: string,
+    attemptId: string,
+  ): Promise<AssessmentAttemptRecord | null>;
+  listAttemptsForAssessment(
+    tenantId: string,
+    assessmentId: string,
+    userId?: string,
+  ): Promise<AssessmentAttemptRecord[]>;
+  listAttemptsForTenant(tenantId: string): Promise<AssessmentAttemptRecord[]>;
+  updateAttempt(
+    tenantId: string,
+    attemptId: string,
+    patch: {
+      status?: AttemptStatus;
+      answers?: Record<string, string>;
+      questionScores?: Record<string, number>;
+      earnedPoints?: number;
+      totalPoints?: number;
+      scorePercent?: number;
+      passed?: boolean;
+      feedback?: string | null;
+      gradedByUserId?: string | null;
+      submittedAt?: Date | null;
+      gradedAt?: Date | null;
+    },
+  ): Promise<AssessmentAttemptRecord>;
+
+  issueCertificate(input: {
+    tenantId: string;
+    userId: string;
+    courseId: string;
+    entitlementId: string | null;
+    certificateCode: string;
+  }): Promise<CertificateRecord>;
+  findCertificateByCode(code: string): Promise<CertificateRecord | null>;
+  listCertificatesForTenant(tenantId: string, userId?: string): Promise<CertificateRecord[]>;
+}
+
+export interface NotificationsRepository {
+  create(input: {
+    tenantId: string;
+    userId: string;
+    type: NotificationType;
+    title: string;
+    body: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<NotificationRecord>;
+  listForUser(tenantId: string, userId: string, limit?: number): Promise<NotificationRecord[]>;
+  markRead(tenantId: string, userId: string, notificationId: string): Promise<NotificationRecord>;
+  markAllRead(tenantId: string, userId: string): Promise<number>;
 }
 
 export interface PlatformStores {
@@ -734,6 +942,8 @@ export interface PlatformStores {
   courses: CourseRepository;
   commercial: CommercialRepository;
   learning: LearningRepository;
+  assessments: AssessmentsRepository;
+  notifications: NotificationsRepository;
   consents: ConsentRepository;
   audit: AuditRepository;
 }

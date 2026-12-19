@@ -127,6 +127,24 @@ export default function TenantDashboardPage() {
                   My Learning Dashboard
                 </Link>
                 <Link
+                  href={`/t/${slug}/assessments`}
+                  className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Assessments &amp; Grading
+                </Link>
+                <Link
+                  href={`/t/${slug}/certificates`}
+                  className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Certificates &amp; Verification
+                </Link>
+                <Link
+                  href={`/t/${slug}/admin/analytics`}
+                  className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Revenue &amp; Learning Analytics
+                </Link>
+                <Link
                   href={`/t/${slug}/guardian`}
                   className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
                 >

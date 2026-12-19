@@ -119,6 +119,40 @@ enum LessonProgressStatus {
   COMPLETED
 }
 
+enum AssessmentKind {
+  QUIZ
+  EXAM
+  ASSIGNMENT
+}
+
+enum QuestionType {
+  MCQ
+  TRUE_FALSE
+  SHORT_ANSWER
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED_PENDING_GRADE
+  GRADED
+}
+
+enum CertificateStatus {
+  ISSUED
+  REVOKED
+}
+
+enum NotificationType {
+  PAYMENT_APPROVED
+  PAYMENT_REJECTED
+  PAYMENT_REFUNDED
+  ASSESSMENT_GRADED
+  ASSESSMENT_PENDING_GRADE
+  CERTIFICATE_ISSUED
+  CERTIFICATE_REVOKED
+  SYSTEM
+}
+
 model User {
   id                 String     @id @default(uuid()) @db.Uuid
   email              String     @unique @db.VarChar(255)
@@ -144,6 +178,9 @@ model User {
   entitlements            Entitlement[]
   courseEnrolments        CourseEnrolment[]
   lessonProgress          LessonProgress[]
+  assessmentAttempts      AssessmentAttempt[]
+  certificates            Certificate[]
+  notifications           Notification[]
 
   @@map("users")
 }
@@ -255,6 +292,11 @@ model Tenant {
   entitlements      Entitlement[]
   courseEnrolments  CourseEnrolment[]
   lessonProgress    LessonProgress[]
+  assessments       Assessment[]
+  assessmentQuestions AssessmentQuestion[]
+  assessmentAttempts  AssessmentAttempt[]
+  certificates      Certificate[]
+  notifications     Notification[]
   guardianLinks     GuardianLink[]
   consentRecords    ConsentRecord[]
   auditLogs         AuditLog[]
@@ -391,6 +433,8 @@ model Course {
   packages    PackageCourse[]
   enrolments  CourseEnrolment[]
   progress    LessonProgress[]
+  assessments Assessment[]
+  certificates Certificate[]
 
   @@unique([tenantId, slug])
   @@index([tenantId, status])
@@ -702,4 +746,119 @@ model LessonProgress {
   @@index([tenantId, userId, courseId])
   @@index([tenantId, userId, lastAccessedAt])
   @@map("lesson_progress")
+}
+
+model Assessment {
+  id               String         @id @default(uuid()) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  courseId         String         @map("course_id") @db.Uuid
+  lessonId         String?        @map("lesson_id") @db.Uuid
+  title            String         @db.VarChar(160)
+  description      String?
+  kind             AssessmentKind @default(QUIZ)
+  passScorePercent Int            @default(70) @map("pass_score_percent")
+  timeLimitMinutes Int?           @map("time_limit_minutes")
+  maxAttempts      Int            @default(3) @map("max_attempts")
+  isPublished      Boolean        @default(false) @map("is_published")
+  createdByUserId  String         @map("created_by_user_id") @db.Uuid
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  course    Course               @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  questions AssessmentQuestion[]
+  attempts  AssessmentAttempt[]
+
+  @@index([tenantId, courseId])
+  @@map("assessments")
+}
+
+model AssessmentQuestion {
+  id            String       @id @default(uuid()) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  assessmentId  String       @map("assessment_id") @db.Uuid
+  questionType  QuestionType @map("question_type")
+  prompt        String
+  options       String[]
+  correctAnswer String?      @map("correct_answer")
+  points        Int          @default(10)
+  position      Int          @default(0)
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, assessmentId, position])
+  @@map("assessment_questions")
+}
+
+model AssessmentAttempt {
+  id                 String        @id @default(uuid()) @db.Uuid
+  tenantId           String        @map("tenant_id") @db.Uuid
+  assessmentId       String        @map("assessment_id") @db.Uuid
+  courseId           String        @map("course_id") @db.Uuid
+  userId             String        @map("user_id") @db.Uuid
+  attemptNumber      Int           @map("attempt_number")
+  status             AttemptStatus @default(IN_PROGRESS)
+  answersJson        Json          @default("{}") @map("answers_json")
+  questionScoresJson Json          @default("{}") @map("question_scores_json")
+  earnedPoints       Int           @default(0) @map("earned_points")
+  totalPoints        Int           @default(0) @map("total_points")
+  scorePercent       Int           @default(0) @map("score_percent")
+  passed             Boolean       @default(false)
+  feedback           String?
+  gradedByUserId     String?       @map("graded_by_user_id") @db.Uuid
+  startedAt          DateTime      @default(now()) @map("started_at")
+  expiresAt          DateTime?     @map("expires_at")
+  submittedAt        DateTime?     @map("submitted_at")
+  gradedAt           DateTime?     @map("graded_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, assessmentId, userId, attemptNumber])
+  @@index([tenantId, assessmentId, status])
+  @@index([tenantId, userId])
+  @@map("assessment_attempts")
+}
+
+model Certificate {
+  id              String            @id @default(uuid()) @db.Uuid
+  tenantId        String            @map("tenant_id") @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  courseId        String            @map("course_id") @db.Uuid
+  entitlementId   String?           @map("entitlement_id") @db.Uuid
+  certificateCode String            @unique @map("certificate_code") @db.VarChar(64)
+  status          CertificateStatus @default(ISSUED)
+  issuedAt        DateTime          @default(now()) @map("issued_at")
+  revokedAt       DateTime?         @map("revoked_at")
+  revokedReason   String?           @map("revoked_reason") @db.VarChar(255)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, courseId])
+  @@index([tenantId, status])
+  @@index([entitlementId])
+  @@map("certificates")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType @default(SYSTEM)
+  title     String           @db.VarChar(160)
+  body      String
+  metadata  Json             @default("{}")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, createdAt])
+  @@map("notifications")
 }

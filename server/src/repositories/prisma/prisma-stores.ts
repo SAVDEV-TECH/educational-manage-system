@@ -2,6 +2,10 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import type { CourseStatus, LessonProgressStatus, PlatformRole, TenantRole } from "@edu/types";
 import { ConflictError, NotFoundError, ValidationError } from "../../core/errors.js";
 import type {
+  AssessmentAttemptRecord,
+  AssessmentQuestionRecord,
+  AssessmentRecord,
+  CertificateRecord,
   CourseEnrolmentRecord,
   CourseLessonRecord,
   CourseListFilter,
@@ -11,6 +15,7 @@ import type {
   LearningPackageRecord,
   LessonAttachmentRecord,
   LessonProgressRecord,
+  NotificationRecord,
   PackageSnapshot,
   PaymentRecord,
   PlatformStores,
@@ -1760,7 +1765,9 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
       async revokeEntitlementByPayment(tenantId, paymentId, reason, now = new Date()) {
         return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
           const payment = await tx.payment.findFirst({ where: { id: paymentId, tenantId } });
-          if (!payment) return { entitlement: null, revokedEnrolmentCount: 0 };
+          if (!payment) {
+            return { entitlement: null, revokedEnrolmentCount: 0, revokedCertificateCount: 0 };
+          }
 
           const ent = await tx.entitlement.findUnique({
             where: {
@@ -1771,7 +1778,9 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
               },
             },
           });
-          if (!ent) return { entitlement: null, revokedEnrolmentCount: 0 };
+          if (!ent) {
+            return { entitlement: null, revokedEnrolmentCount: 0, revokedCertificateCount: 0 };
+          }
 
           const updatedEnt = await tx.entitlement.update({
             where: { id: ent.id },
@@ -1782,9 +1791,21 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
             },
           });
 
+          const courseIds = updatedEnt.package.courses.map((c) => c.courseId);
+
           const revokedEnrs = await tx.courseEnrolment.updateMany({
             where: { tenantId, entitlementId: ent.id, status: { not: "REVOKED" } },
             data: { status: "REVOKED", revokedAt: now },
+          });
+
+          const revokedCerts = await tx.certificate.updateMany({
+            where: {
+              tenantId,
+              userId: payment.studentUserId,
+              status: "ISSUED",
+              OR: [{ entitlementId: ent.id }, { courseId: { in: courseIds } }],
+            },
+            data: { status: "REVOKED", revokedAt: now, revokedReason: reason },
           });
 
           return {
@@ -1802,11 +1823,12 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
               lastPaymentId: updatedEnt.lastPaymentId,
               revokedAt: updatedEnt.revokedAt,
               revokedReason: updatedEnt.revokedReason,
-              courseIds: updatedEnt.package.courses.map((c) => c.courseId),
+              courseIds,
               createdAt: updatedEnt.createdAt,
               updatedAt: updatedEnt.updatedAt,
             },
             revokedEnrolmentCount: revokedEnrs.count,
+            revokedCertificateCount: revokedCerts.count,
           };
         });
       },
@@ -1850,6 +1872,28 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
         return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
           const rows = await tx.courseEnrolment.findMany({
             where: { tenantId, userId },
+            include: { course: true },
+            orderBy: { enrolledAt: "desc" },
+          });
+          return rows.map((enr) => ({
+            id: enr.id,
+            tenantId: enr.tenantId,
+            userId: enr.userId,
+            courseId: enr.courseId,
+            courseTitle: enr.course.title,
+            courseSlug: enr.course.slug,
+            entitlementId: enr.entitlementId,
+            status: enr.status,
+            enrolledAt: enr.enrolledAt,
+            expiresAt: enr.expiresAt,
+            revokedAt: enr.revokedAt,
+          }));
+        });
+      },
+      async listEnrolmentsForTenant(tenantId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.courseEnrolment.findMany({
+            where: { tenantId },
             include: { course: true },
             orderBy: { enrolledAt: "desc" },
           });
@@ -2011,6 +2055,531 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
             orderBy: { lastAccessedAt: "desc" },
           });
           return rows as LessonProgressRecord[];
+        });
+      },
+      async listProgressForTenant(tenantId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.lessonProgress.findMany({
+            where: { tenantId },
+            orderBy: { lastAccessedAt: "desc" },
+          });
+          return rows as LessonProgressRecord[];
+        });
+      },
+    },
+
+    assessments: {
+      async listAssessmentsForCourse(tenantId, courseId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.assessment.findMany({
+            where: { tenantId, courseId },
+            include: { questions: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
+            orderBy: { createdAt: "asc" },
+          });
+          return rows as AssessmentRecord[];
+        });
+      },
+      async listAssessmentsForTenant(tenantId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.assessment.findMany({
+            where: { tenantId },
+            include: { questions: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
+            orderBy: { createdAt: "desc" },
+          });
+          return rows as AssessmentRecord[];
+        });
+      },
+      async findAssessmentByIdForTenant(tenantId, assessmentId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const row = await tx.assessment.findFirst({
+            where: { id: assessmentId, tenantId },
+            include: { questions: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
+          });
+          return row as AssessmentRecord | null;
+        });
+      },
+      async createAssessment(input) {
+        return withTenantRls(prisma, input.tenantId, enableRls, async (tx) => {
+          const row = await tx.assessment.create({
+            data: {
+              tenantId: input.tenantId,
+              courseId: input.courseId,
+              lessonId: input.lessonId,
+              title: input.title,
+              description: input.description,
+              kind: input.kind,
+              passScorePercent: input.passScorePercent,
+              timeLimitMinutes: input.timeLimitMinutes,
+              maxAttempts: input.maxAttempts,
+              isPublished: input.isPublished,
+              createdByUserId: input.createdByUserId,
+              ...(input.questions && input.questions.length > 0
+                ? {
+                    questions: {
+                      create: input.questions.map((q, position) => ({
+                        tenantId: input.tenantId,
+                        questionType: q.questionType,
+                        prompt: q.prompt,
+                        options: q.options,
+                        correctAnswer: q.correctAnswer,
+                        points: q.points,
+                        position,
+                      })),
+                    },
+                  }
+                : {}),
+            },
+            include: { questions: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
+          });
+          return row as AssessmentRecord;
+        });
+      },
+      async updateAssessment(tenantId, assessmentId, patch) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const existing = await tx.assessment.findFirst({ where: { id: assessmentId, tenantId } });
+          if (!existing) throw new NotFoundError("Assessment not found");
+          const row = await tx.assessment.update({
+            where: { id: assessmentId },
+            data: {
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.description !== undefined ? { description: patch.description } : {}),
+              ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+              ...(patch.passScorePercent !== undefined ? { passScorePercent: patch.passScorePercent } : {}),
+              ...(patch.timeLimitMinutes !== undefined ? { timeLimitMinutes: patch.timeLimitMinutes } : {}),
+              ...(patch.maxAttempts !== undefined ? { maxAttempts: patch.maxAttempts } : {}),
+              ...(patch.isPublished !== undefined ? { isPublished: patch.isPublished } : {}),
+            },
+            include: { questions: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
+          });
+          return row as AssessmentRecord;
+        });
+      },
+      async addQuestion(input) {
+        return withTenantRls(prisma, input.tenantId, enableRls, async (tx) => {
+          const existing = await tx.assessment.findFirst({
+            where: { id: input.assessmentId, tenantId: input.tenantId },
+          });
+          if (!existing) throw new NotFoundError("Assessment not found");
+          const agg = await tx.assessmentQuestion.aggregate({
+            where: { tenantId: input.tenantId, assessmentId: input.assessmentId },
+            _max: { position: true },
+          });
+          const position = (agg._max.position ?? -1) + 1;
+          const row = await tx.assessmentQuestion.create({
+            data: {
+              tenantId: input.tenantId,
+              assessmentId: input.assessmentId,
+              questionType: input.questionType,
+              prompt: input.prompt,
+              options: input.options,
+              correctAnswer: input.correctAnswer,
+              points: input.points,
+              position,
+            },
+          });
+          return row as AssessmentQuestionRecord;
+        });
+      },
+      async deleteQuestion(tenantId, assessmentId, questionId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const existing = await tx.assessmentQuestion.findFirst({
+            where: { id: questionId, tenantId, assessmentId },
+          });
+          if (!existing) throw new NotFoundError("Question not found");
+          await tx.assessmentQuestion.delete({ where: { id: questionId } });
+        });
+      },
+
+      async createAttempt(input) {
+        return withTenantRls(prisma, input.tenantId, enableRls, async (tx) => {
+          const row = await tx.assessmentAttempt.create({
+            data: {
+              tenantId: input.tenantId,
+              assessmentId: input.assessmentId,
+              courseId: input.courseId,
+              userId: input.userId,
+              attemptNumber: input.attemptNumber,
+              totalPoints: input.totalPoints,
+              expiresAt: input.expiresAt,
+            },
+            include: {
+              assessment: true,
+              user: { include: { profile: true } },
+            },
+          });
+          return {
+            id: row.id,
+            tenantId: row.tenantId,
+            assessmentId: row.assessmentId,
+            assessmentTitle: row.assessment.title,
+            courseId: row.courseId,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            attemptNumber: row.attemptNumber,
+            status: row.status,
+            answers: (row.answersJson ?? {}) as Record<string, string>,
+            questionScores: (row.questionScoresJson ?? {}) as Record<string, number>,
+            earnedPoints: row.earnedPoints,
+            totalPoints: row.totalPoints,
+            scorePercent: row.scorePercent,
+            passed: row.passed,
+            feedback: row.feedback,
+            gradedByUserId: row.gradedByUserId,
+            startedAt: row.startedAt,
+            expiresAt: row.expiresAt,
+            submittedAt: row.submittedAt,
+            gradedAt: row.gradedAt,
+          } satisfies AssessmentAttemptRecord;
+        });
+      },
+      async findAttemptByIdForTenant(tenantId, attemptId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const row = await tx.assessmentAttempt.findFirst({
+            where: { id: attemptId, tenantId },
+            include: { assessment: true, user: { include: { profile: true } } },
+          });
+          if (!row) return null;
+          return {
+            id: row.id,
+            tenantId: row.tenantId,
+            assessmentId: row.assessmentId,
+            assessmentTitle: row.assessment.title,
+            courseId: row.courseId,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            attemptNumber: row.attemptNumber,
+            status: row.status,
+            answers: (row.answersJson ?? {}) as Record<string, string>,
+            questionScores: (row.questionScoresJson ?? {}) as Record<string, number>,
+            earnedPoints: row.earnedPoints,
+            totalPoints: row.totalPoints,
+            scorePercent: row.scorePercent,
+            passed: row.passed,
+            feedback: row.feedback,
+            gradedByUserId: row.gradedByUserId,
+            startedAt: row.startedAt,
+            expiresAt: row.expiresAt,
+            submittedAt: row.submittedAt,
+            gradedAt: row.gradedAt,
+          };
+        });
+      },
+      async listAttemptsForAssessment(tenantId, assessmentId, userId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.assessmentAttempt.findMany({
+            where: { tenantId, assessmentId, ...(userId ? { userId } : {}) },
+            include: { assessment: true, user: { include: { profile: true } } },
+            orderBy: { startedAt: "desc" },
+          });
+          return rows.map((row) => ({
+            id: row.id,
+            tenantId: row.tenantId,
+            assessmentId: row.assessmentId,
+            assessmentTitle: row.assessment.title,
+            courseId: row.courseId,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            attemptNumber: row.attemptNumber,
+            status: row.status,
+            answers: (row.answersJson ?? {}) as Record<string, string>,
+            questionScores: (row.questionScoresJson ?? {}) as Record<string, number>,
+            earnedPoints: row.earnedPoints,
+            totalPoints: row.totalPoints,
+            scorePercent: row.scorePercent,
+            passed: row.passed,
+            feedback: row.feedback,
+            gradedByUserId: row.gradedByUserId,
+            startedAt: row.startedAt,
+            expiresAt: row.expiresAt,
+            submittedAt: row.submittedAt,
+            gradedAt: row.gradedAt,
+          }));
+        });
+      },
+      async listAttemptsForTenant(tenantId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.assessmentAttempt.findMany({
+            where: { tenantId },
+            include: { assessment: true, user: { include: { profile: true } } },
+            orderBy: { startedAt: "desc" },
+          });
+          return rows.map((row) => ({
+            id: row.id,
+            tenantId: row.tenantId,
+            assessmentId: row.assessmentId,
+            assessmentTitle: row.assessment.title,
+            courseId: row.courseId,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            attemptNumber: row.attemptNumber,
+            status: row.status,
+            answers: (row.answersJson ?? {}) as Record<string, string>,
+            questionScores: (row.questionScoresJson ?? {}) as Record<string, number>,
+            earnedPoints: row.earnedPoints,
+            totalPoints: row.totalPoints,
+            scorePercent: row.scorePercent,
+            passed: row.passed,
+            feedback: row.feedback,
+            gradedByUserId: row.gradedByUserId,
+            startedAt: row.startedAt,
+            expiresAt: row.expiresAt,
+            submittedAt: row.submittedAt,
+            gradedAt: row.gradedAt,
+          }));
+        });
+      },
+      async updateAttempt(tenantId, attemptId, patch) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const existing = await tx.assessmentAttempt.findFirst({ where: { id: attemptId, tenantId } });
+          if (!existing) throw new NotFoundError("Attempt not found");
+          const row = await tx.assessmentAttempt.update({
+            where: { id: attemptId },
+            data: {
+              ...(patch.status !== undefined ? { status: patch.status } : {}),
+              ...(patch.answers !== undefined
+                ? { answersJson: patch.answers as Prisma.InputJsonValue }
+                : {}),
+              ...(patch.questionScores !== undefined
+                ? { questionScoresJson: patch.questionScores as Prisma.InputJsonValue }
+                : {}),
+              ...(patch.earnedPoints !== undefined ? { earnedPoints: patch.earnedPoints } : {}),
+              ...(patch.totalPoints !== undefined ? { totalPoints: patch.totalPoints } : {}),
+              ...(patch.scorePercent !== undefined ? { scorePercent: patch.scorePercent } : {}),
+              ...(patch.passed !== undefined ? { passed: patch.passed } : {}),
+              ...(patch.feedback !== undefined ? { feedback: patch.feedback } : {}),
+              ...(patch.gradedByUserId !== undefined ? { gradedByUserId: patch.gradedByUserId } : {}),
+              ...(patch.submittedAt !== undefined ? { submittedAt: patch.submittedAt } : {}),
+              ...(patch.gradedAt !== undefined ? { gradedAt: patch.gradedAt } : {}),
+            },
+            include: { assessment: true, user: { include: { profile: true } } },
+          });
+          return {
+            id: row.id,
+            tenantId: row.tenantId,
+            assessmentId: row.assessmentId,
+            assessmentTitle: row.assessment.title,
+            courseId: row.courseId,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            attemptNumber: row.attemptNumber,
+            status: row.status,
+            answers: (row.answersJson ?? {}) as Record<string, string>,
+            questionScores: (row.questionScoresJson ?? {}) as Record<string, number>,
+            earnedPoints: row.earnedPoints,
+            totalPoints: row.totalPoints,
+            scorePercent: row.scorePercent,
+            passed: row.passed,
+            feedback: row.feedback,
+            gradedByUserId: row.gradedByUserId,
+            startedAt: row.startedAt,
+            expiresAt: row.expiresAt,
+            submittedAt: row.submittedAt,
+            gradedAt: row.gradedAt,
+          };
+        });
+      },
+
+      async issueCertificate(input) {
+        return withTenantRls(prisma, input.tenantId, enableRls, async (tx) => {
+          const existing = await tx.certificate.findUnique({
+            where: {
+              tenantId_userId_courseId: {
+                tenantId: input.tenantId,
+                userId: input.userId,
+                courseId: input.courseId,
+              },
+            },
+            include: {
+              tenant: true,
+              user: { include: { profile: true } },
+              course: true,
+            },
+          });
+          if (existing && existing.status === "ISSUED") {
+            return {
+              id: existing.id,
+              tenantId: existing.tenantId,
+              tenantName: existing.tenant.name,
+              userId: existing.userId,
+              userEmail: existing.user.email,
+              userFullName: existing.user.profile?.fullName ?? existing.user.email,
+              courseId: existing.courseId,
+              courseTitle: existing.course.title,
+              entitlementId: existing.entitlementId,
+              certificateCode: existing.certificateCode,
+              status: existing.status,
+              issuedAt: existing.issuedAt,
+              revokedAt: existing.revokedAt,
+              revokedReason: existing.revokedReason,
+            } satisfies CertificateRecord;
+          }
+          const row = await tx.certificate.upsert({
+            where: {
+              tenantId_userId_courseId: {
+                tenantId: input.tenantId,
+                userId: input.userId,
+                courseId: input.courseId,
+              },
+            },
+            update: {
+              status: "ISSUED",
+              entitlementId: input.entitlementId,
+              issuedAt: new Date(),
+              revokedAt: null,
+              revokedReason: null,
+            },
+            create: {
+              tenantId: input.tenantId,
+              userId: input.userId,
+              courseId: input.courseId,
+              entitlementId: input.entitlementId,
+              certificateCode: input.certificateCode,
+              status: "ISSUED",
+            },
+            include: {
+              tenant: true,
+              user: { include: { profile: true } },
+              course: true,
+            },
+          });
+          return {
+            id: row.id,
+            tenantId: row.tenantId,
+            tenantName: row.tenant.name,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            courseId: row.courseId,
+            courseTitle: row.course.title,
+            entitlementId: row.entitlementId,
+            certificateCode: row.certificateCode,
+            status: row.status,
+            issuedAt: row.issuedAt,
+            revokedAt: row.revokedAt,
+            revokedReason: row.revokedReason,
+          };
+        });
+      },
+      async findCertificateByCode(code) {
+        return withBypassRls(prisma, enableRls, async (tx) => {
+          const row = await tx.certificate.findUnique({
+            where: { certificateCode: code.toUpperCase() },
+            include: {
+              tenant: true,
+              user: { include: { profile: true } },
+              course: true,
+            },
+          });
+          if (!row) return null;
+          return {
+            id: row.id,
+            tenantId: row.tenantId,
+            tenantName: row.tenant.name,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            courseId: row.courseId,
+            courseTitle: row.course.title,
+            entitlementId: row.entitlementId,
+            certificateCode: row.certificateCode,
+            status: row.status,
+            issuedAt: row.issuedAt,
+            revokedAt: row.revokedAt,
+            revokedReason: row.revokedReason,
+          };
+        });
+      },
+      async listCertificatesForTenant(tenantId, userId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.certificate.findMany({
+            where: { tenantId, ...(userId ? { userId } : {}) },
+            include: {
+              tenant: true,
+              user: { include: { profile: true } },
+              course: true,
+            },
+            orderBy: { issuedAt: "desc" },
+          });
+          return rows.map((row) => ({
+            id: row.id,
+            tenantId: row.tenantId,
+            tenantName: row.tenant.name,
+            userId: row.userId,
+            userEmail: row.user.email,
+            userFullName: row.user.profile?.fullName ?? row.user.email,
+            courseId: row.courseId,
+            courseTitle: row.course.title,
+            entitlementId: row.entitlementId,
+            certificateCode: row.certificateCode,
+            status: row.status,
+            issuedAt: row.issuedAt,
+            revokedAt: row.revokedAt,
+            revokedReason: row.revokedReason,
+          }));
+        });
+      },
+    },
+
+    notifications: {
+      async create(input) {
+        return withTenantRls(prisma, input.tenantId, enableRls, async (tx) => {
+          const row = await tx.notification.create({
+            data: {
+              tenantId: input.tenantId,
+              userId: input.userId,
+              type: input.type,
+              title: input.title,
+              body: input.body,
+              metadata: (input.metadata ?? {}) as Prisma.InputJsonValue,
+            },
+          });
+          return {
+            ...row,
+            metadata: (row.metadata ?? {}) as Record<string, unknown>,
+          } satisfies NotificationRecord;
+        });
+      },
+      async listForUser(tenantId, userId, limit = 50) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.notification.findMany({
+            where: { tenantId, userId },
+            orderBy: { createdAt: "desc" },
+            take: limit,
+          });
+          return rows.map((row) => ({
+            ...row,
+            metadata: (row.metadata ?? {}) as Record<string, unknown>,
+          }));
+        });
+      },
+      async markRead(tenantId, userId, notificationId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const existing = await tx.notification.findFirst({
+            where: { id: notificationId, tenantId, userId },
+          });
+          if (!existing) throw new NotFoundError("Notification not found");
+          const row = await tx.notification.update({
+            where: { id: notificationId },
+            data: { readAt: existing.readAt ?? new Date() },
+          });
+          return {
+            ...row,
+            metadata: (row.metadata ?? {}) as Record<string, unknown>,
+          };
+        });
+      },
+      async markAllRead(tenantId, userId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const res = await tx.notification.updateMany({
+            where: { tenantId, userId, readAt: null },
+            data: { readAt: new Date() },
+          });
+          return res.count;
         });
       },
     },

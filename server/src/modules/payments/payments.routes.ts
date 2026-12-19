@@ -439,6 +439,15 @@ export function registerPaymentRoutes(
 
       const { entitlement, enrolments } = await activatePaymentEntitlement(stores, approved, now);
 
+      await stores.notifications.create({
+        tenantId: tenantCtx.tenant.id,
+        userId: approved.studentUserId,
+        type: "PAYMENT_APPROVED",
+        title: `Payment Approved: ${approved.packageName}`,
+        body: `Your offline payment (${approved.externalReference ?? approved.reference}) was approved and access is now active.`,
+        metadata: { paymentId: approved.id, entitlementId: entitlement.id },
+      });
+
       await stores.audit.append({
         tenantId: tenantCtx.tenant.id,
         actorUserId: actorId,
@@ -493,6 +502,15 @@ export function registerPaymentRoutes(
         rejectedReason: body.reason,
       });
 
+      await stores.notifications.create({
+        tenantId: tenantCtx.tenant.id,
+        userId: rejected.studentUserId,
+        type: "PAYMENT_REJECTED",
+        title: `Offline Payment Rejected: ${rejected.packageName}`,
+        body: `Reason: ${body.reason}`,
+        metadata: { paymentId: rejected.id, reason: body.reason },
+      });
+
       await stores.audit.append({
         tenantId: tenantCtx.tenant.id,
         actorUserId: request.auth!.userId,
@@ -535,13 +553,25 @@ export function registerPaymentRoutes(
         refundReason: body.reason,
       });
 
-      const { entitlement, revokedEnrolmentCount } =
+      const { entitlement, revokedEnrolmentCount, revokedCertificateCount } =
         await stores.commercial.revokeEntitlementByPayment(
           tenantCtx.tenant.id,
           payment.id,
           `PAYMENT_REFUNDED: ${body.reason}`,
           now,
         );
+
+      await stores.notifications.create({
+        tenantId: tenantCtx.tenant.id,
+        userId: payment.studentUserId,
+        type: revokedCertificateCount > 0 ? "CERTIFICATE_REVOKED" : "PAYMENT_REFUNDED",
+        title: `Payment Refunded: ${payment.packageName}`,
+        body:
+          revokedCertificateCount > 0
+            ? `Entitlement and ${revokedCertificateCount} issued certificate(s) were revoked due to refund.`
+            : "Your package entitlement has been revoked due to refund.",
+        metadata: { paymentId: payment.id, revokedEnrolmentCount, revokedCertificateCount },
+      });
 
       await stores.audit.append({
         tenantId: tenantCtx.tenant.id,
@@ -553,6 +583,7 @@ export function registerPaymentRoutes(
           reason: body.reason,
           entitlementId: entitlement?.id ?? null,
           revokedEnrolmentCount,
+          revokedCertificateCount,
         },
         ipAddress: request.ip,
       });
@@ -562,6 +593,7 @@ export function registerPaymentRoutes(
           payment: toPaymentView(refunded),
           entitlementRevoked: Boolean(entitlement),
           revokedEnrolmentCount,
+          revokedCertificateCount,
         }),
       );
     },
@@ -643,6 +675,15 @@ export function registerPaymentRoutes(
         });
         const { entitlement, enrolments } = await activatePaymentEntitlement(stores, settled, now);
 
+        await stores.notifications.create({
+          tenantId: payment.tenantId,
+          userId: payment.studentUserId,
+          type: "PAYMENT_APPROVED",
+          title: `Payment Confirmed: ${settled.packageName}`,
+          body: `Your Paystack payment (${reference}) succeeded and your courses are unlocked.`,
+          metadata: { paymentId: payment.id, entitlementId: entitlement.id },
+        });
+
         await stores.audit.append({
           tenantId: payment.tenantId,
           actorUserId: null,
@@ -682,13 +723,27 @@ export function registerPaymentRoutes(
           refundedAt: now,
           refundReason: reason,
         });
-        const { entitlement, revokedEnrolmentCount } =
+        const { entitlement, revokedEnrolmentCount, revokedCertificateCount } =
           await stores.commercial.revokeEntitlementByPayment(
             payment.tenantId,
             payment.id,
             reason,
             now,
           );
+
+        await stores.notifications.create({
+          tenantId: payment.tenantId,
+          userId: payment.studentUserId,
+          type: revokedCertificateCount > 0 ? "CERTIFICATE_REVOKED" : "PAYMENT_REFUNDED",
+          title: isChargeback
+            ? `Chargeback Revocation: ${payment.packageName}`
+            : `Refund Revocation: ${payment.packageName}`,
+          body:
+            revokedCertificateCount > 0
+              ? `Access and ${revokedCertificateCount} certificate(s) revoked (${reason}).`
+              : `Access revoked (${reason}).`,
+          metadata: { paymentId: payment.id, reason, revokedCertificateCount },
+        });
 
         await stores.audit.append({
           tenantId: payment.tenantId,
@@ -703,6 +758,7 @@ export function registerPaymentRoutes(
             event: parsed.event,
             entitlementId: entitlement?.id ?? null,
             revokedEnrolmentCount,
+            revokedCertificateCount,
           },
           ipAddress: request.ip,
         });
@@ -714,6 +770,7 @@ export function registerPaymentRoutes(
             event: parsed.event,
             entitlementRevoked: Boolean(entitlement),
             revokedEnrolmentCount,
+            revokedCertificateCount,
           }),
         );
       }
