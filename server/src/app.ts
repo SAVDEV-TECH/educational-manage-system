@@ -1,0 +1,99 @@
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import rateLimit from "@fastify/rate-limit";
+import Fastify from "fastify";
+import { verifyAccessToken } from "./core/crypto.js";
+import { loadEnv, type AppEnv } from "./core/env.js";
+import { errorHandler, ok } from "./core/envelope.js";
+import { buildTenantMiddleware } from "./core/tenant-context.js";
+import { registerAuditRoutes } from "./modules/audit/audit.routes.js";
+import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import { registerCourseRoutes } from "./modules/courses/courses.routes.js";
+import { registerEntitlementRoutes } from "./modules/entitlements/entitlements.routes.js";
+import { registerPackageRoutes } from "./modules/packages/packages.routes.js";
+import { registerPaymentRoutes } from "./modules/payments/payments.routes.js";
+import { registerTenantRoutes } from "./modules/tenants/tenants.routes.js";
+import { registerUserRoutes } from "./modules/users/users.routes.js";
+import type { PlatformStores } from "./repositories/contracts.js";
+
+export interface BuildAppOptions {
+  stores: PlatformStores;
+  env?: AppEnv;
+  logger?: boolean;
+}
+
+export async function buildApp(options: BuildAppOptions) {
+  const env = options.env ?? loadEnv();
+  const app = Fastify({
+    logger: options.logger ?? false,
+  });
+
+  app.setErrorHandler(errorHandler);
+
+  await app.register(cors, {
+    origin: env.CORS_ORIGIN.split(",").map((s) => s.trim()),
+    credentials: true,
+  });
+
+  await app.register(cookie, {
+    secret: env.COOKIE_SECRET,
+  });
+
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: "1 minute",
+  });
+
+  // Authenticate requests via Bearer token or HTTP-only cookie
+  app.addHook("onRequest", async (request) => {
+    const authHeader = request.headers.authorization;
+    let token: string | undefined;
+
+    if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+      token = authHeader.slice(7).trim();
+    } else if (request.cookies?.edu_access) {
+      token = request.cookies.edu_access;
+    }
+
+    if (!token) return;
+
+    const payload = verifyAccessToken(token, env.JWT_ACCESS_SECRET);
+    if (!payload) return;
+
+    const user = await options.stores.users.findById(payload.sub);
+    if (!user || user.status !== "ACTIVE") return;
+
+    request.auth = {
+      userId: user.id,
+      sessionId: payload.sid,
+      email: user.email,
+      fullName: user.fullName,
+      isMinor: user.isMinor,
+      mfaEnabled: user.mfaEnabled,
+      mfaVerified: payload.mfaVerified,
+      platformRoles: user.platformRoles,
+    };
+  });
+
+  const resolveTenant = buildTenantMiddleware(options.stores);
+
+  app.get("/health", async (_request, reply) => {
+    return reply.send(ok({ status: "ok", env: env.APP_ENV }));
+  });
+
+  await app.register(
+    async (v1) => {
+      registerAuthRoutes(v1, options.stores, env);
+      registerTenantRoutes(v1, options.stores, resolveTenant as never);
+      registerUserRoutes(v1, options.stores, resolveTenant as never);
+      registerCourseRoutes(v1, options.stores, resolveTenant as never, env);
+      registerPackageRoutes(v1, options.stores, resolveTenant as never);
+      registerPaymentRoutes(v1, options.stores, resolveTenant as never, env);
+      registerEntitlementRoutes(v1, options.stores, resolveTenant as never);
+      registerAuditRoutes(v1, options.stores, resolveTenant as never);
+    },
+    { prefix: "/api/v1" },
+  );
+
+  return app;
+}
