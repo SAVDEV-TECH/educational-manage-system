@@ -31,6 +31,8 @@ export default function LoginPage() {
       const firstTenant = result.user.memberships[0];
       if (firstTenant) {
         router.push(`/t/${firstTenant.tenantSlug}/dashboard`);
+      } else if (result.user.platformRoles.length > 0) {
+        router.push("/platform");
       } else {
         router.push("/");
       }
