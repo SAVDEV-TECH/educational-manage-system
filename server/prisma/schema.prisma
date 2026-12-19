@@ -113,6 +113,12 @@ enum EnrolmentStatus {
   REVOKED
 }
 
+enum LessonProgressStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
 model User {
   id                 String     @id @default(uuid()) @db.Uuid
   email              String     @unique @db.VarChar(255)
@@ -137,6 +143,7 @@ model User {
   paymentsAsStudent       Payment[]                @relation("PaymentStudent")
   entitlements            Entitlement[]
   courseEnrolments        CourseEnrolment[]
+  lessonProgress          LessonProgress[]
 
   @@map("users")
 }
@@ -247,6 +254,7 @@ model Tenant {
   payments          Payment[]
   entitlements      Entitlement[]
   courseEnrolments  CourseEnrolment[]
+  lessonProgress    LessonProgress[]
   guardianLinks     GuardianLink[]
   consentRecords    ConsentRecord[]
   auditLogs         AuditLog[]
@@ -382,6 +390,7 @@ model Course {
   attachments LessonAttachment[]
   packages    PackageCourse[]
   enrolments  CourseEnrolment[]
+  progress    LessonProgress[]
 
   @@unique([tenantId, slug])
   @@index([tenantId, status])
@@ -429,6 +438,7 @@ model CourseLesson {
   course      Course             @relation(fields: [courseId], references: [id], onDelete: Cascade)
   module      CourseModule       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   attachments LessonAttachment[]
+  progress    LessonProgress[]
 
   @@index([tenantId, moduleId, position])
   @@index([tenantId, courseId])
@@ -667,4 +677,29 @@ model WebhookEvent {
 
   @@index([provider, processedAt])
   @@map("webhook_events")
+}
+
+model LessonProgress {
+  id                  String               @id @default(uuid()) @db.Uuid
+  tenantId            String               @map("tenant_id") @db.Uuid
+  userId              String               @map("user_id") @db.Uuid
+  courseId            String               @map("course_id") @db.Uuid
+  lessonId            String               @map("lesson_id") @db.Uuid
+  status              LessonProgressStatus @default(IN_PROGRESS)
+  watchedSeconds      Int                  @default(0) @map("watched_seconds")
+  lastPositionSeconds Int                  @default(0) @map("last_position_seconds")
+  completionPercent   Int                  @default(0) @map("completion_percent")
+  completedAt         DateTime?            @map("completed_at")
+  lastAccessedAt      DateTime             @default(now()) @map("last_accessed_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lesson CourseLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, lessonId])
+  @@index([tenantId, userId, courseId])
+  @@index([tenantId, userId, lastAccessedAt])
+  @@map("lesson_progress")
 }

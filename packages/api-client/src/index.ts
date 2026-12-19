@@ -15,6 +15,7 @@ import type {
   CourseLessonView,
   CourseListQueryInput,
   CourseModuleView,
+  CourseProgressSummaryView,
   CourseView,
   CreateAttachmentInput,
   CreateCourseInput,
@@ -27,12 +28,16 @@ import type {
   EntitlementListQueryInput,
   EntitlementSweepResultView,
   EntitlementView,
+  GuardianChildOverviewView,
   GuardianLinkView,
   InitiatePaystackCheckoutInput,
   InvitationView,
   InviteUserInput,
+  LearnerCourseDetailView,
+  LearnerDashboardView,
   LearningPackageView,
   LessonAttachmentView,
+  LessonProgressView,
   LinkedChildView,
   LoginInput,
   MediaUploadIntentView,
@@ -50,6 +55,7 @@ import type {
   RejectOfflinePaymentInput,
   ReorderLessonsInput,
   ReorderModulesInput,
+  SignedPlaybackView,
   SubmitOfflinePaymentInput,
   TenantMemberView,
   TenantOverviewView,
@@ -58,6 +64,7 @@ import type {
   UpdateCourseInput,
   UpdateCourseStatusInput,
   UpdateLessonInput,
+  UpdateLessonProgressInput,
   UpdateMemberRolesInput,
   UpdateMemberStatusInput,
   UpdateModuleInput,
@@ -651,6 +658,47 @@ export class EduApiClient {
       { method: "POST", body: JSON.stringify(asOf ? { asOf } : {}) },
       tenantSlug,
     );
+  }
+
+  // Student Learning & Guardian Oversight (Phase 5)
+  getLearningDashboard(tenantSlug?: string): Promise<LearnerDashboardView> {
+    return this.request("/learning/dashboard", {}, tenantSlug);
+  }
+
+  getLearnerCourse(courseId: string, tenantSlug?: string): Promise<LearnerCourseDetailView> {
+    return this.request(`/learning/courses/${courseId}`, {}, tenantSlug);
+  }
+
+  requestLessonPlayback(
+    courseId: string,
+    lessonId: string,
+    tenantSlug?: string,
+  ): Promise<SignedPlaybackView> {
+    return this.request(
+      `/learning/courses/${courseId}/lessons/${lessonId}/playback`,
+      { method: "POST" },
+      tenantSlug,
+    );
+  }
+
+  updateLessonProgress(
+    courseId: string,
+    lessonId: string,
+    input: UpdateLessonProgressInput,
+    tenantSlug?: string,
+  ): Promise<{ progress: LessonProgressView; courseSummary: CourseProgressSummaryView }> {
+    return this.request(
+      `/learning/courses/${courseId}/lessons/${lessonId}/progress`,
+      { method: "PUT", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  getGuardianChildOverview(
+    childUserId: string,
+    tenantSlug?: string,
+  ): Promise<GuardianChildOverviewView> {
+    return this.request(`/learning/guardian/children/${childUserId}/overview`, {}, tenantSlug);
   }
 
   // Audit Logs

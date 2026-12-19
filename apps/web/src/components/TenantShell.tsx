@@ -16,6 +16,8 @@ export function TenantShell({ slug, tenant, children }: TenantShellProps) {
 
   const navItems = [
     { href: `/t/${slug}/dashboard`, label: "Overview" },
+    { href: `/t/${slug}/learn`, label: "My Learning" },
+    { href: `/t/${slug}/guardian`, label: "Guardian Portal" },
     { href: `/t/${slug}/courses`, label: "Courses & Curriculum" },
     { href: `/t/${slug}/packages`, label: "Packages & Checkout" },
     { href: `/t/${slug}/admin/finance`, label: "Finance & Payments" },

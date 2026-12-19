@@ -10,6 +10,7 @@ import { registerAuditRoutes } from "./modules/audit/audit.routes.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { registerCourseRoutes } from "./modules/courses/courses.routes.js";
 import { registerEntitlementRoutes } from "./modules/entitlements/entitlements.routes.js";
+import { registerLearningRoutes } from "./modules/learning/learning.routes.js";
 import { registerPackageRoutes } from "./modules/packages/packages.routes.js";
 import { registerPaymentRoutes } from "./modules/payments/payments.routes.js";
 import { registerTenantRoutes } from "./modules/tenants/tenants.routes.js";
@@ -90,6 +91,7 @@ export async function buildApp(options: BuildAppOptions) {
       registerPackageRoutes(v1, options.stores, resolveTenant as never);
       registerPaymentRoutes(v1, options.stores, resolveTenant as never, env);
       registerEntitlementRoutes(v1, options.stores, resolveTenant as never);
+      registerLearningRoutes(v1, options.stores, resolveTenant as never, env);
       registerAuditRoutes(v1, options.stores, resolveTenant as never);
     },
     { prefix: "/api/v1" },

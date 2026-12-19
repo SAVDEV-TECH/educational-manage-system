@@ -118,8 +118,20 @@ export default function TenantDashboardPage() {
               )}
             </Card>
 
-            <Card title="Admin Quick Actions" description="Phase 2–4 Tenant Operations">
+            <Card title="Quick Actions" description="Learning, Guardian &amp; Admin Portals">
               <div className="grid gap-2.5 sm:grid-cols-2">
+                <Link
+                  href={`/t/${slug}/learn`}
+                  className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  My Learning Dashboard
+                </Link>
+                <Link
+                  href={`/t/${slug}/guardian`}
+                  className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  Parent / Guardian Portal
+                </Link>
                 <Link
                   href={`/t/${slug}/courses`}
                   className="rounded-lg border border-slate-200 px-4 py-3 text-sm font-medium text-slate-800 hover:bg-slate-50"

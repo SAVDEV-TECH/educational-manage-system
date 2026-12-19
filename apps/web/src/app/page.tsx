@@ -5,7 +5,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto max-w-5xl px-6 py-16">
       <div className="flex flex-col gap-4">
-        <Badge tone="brand">Phase 4 · Commercial Engine (NGN / Paystack)</Badge>
+        <Badge tone="brand">Phase 5 · Student Learning &amp; Guardian Oversight</Badge>
         <h1 className="text-4xl font-bold tracking-tight text-slate-900">
           Multi-Tenant Educational Platform
         </h1>

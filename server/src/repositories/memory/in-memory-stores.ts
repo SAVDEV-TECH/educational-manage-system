@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PackageCourseSummary, TenantRole } from "@edu/types";
+import type { LessonProgressStatus, PackageCourseSummary, TenantRole } from "@edu/types";
 import { ConflictError, NotFoundError, ValidationError } from "../../core/errors.js";
 import type {
   AuditLogRecord,
@@ -20,7 +20,9 @@ import type {
   GuardianLinkRecord,
   InvitationRecord,
   LearningPackageRecord,
+  LearningRepository,
   LessonAttachmentRecord,
+  LessonProgressRecord,
   MembershipRecord,
   PackageSnapshot,
   PaymentRecord,
@@ -52,6 +54,7 @@ export function createInMemoryStores(): PlatformStores {
   const payments = new Map<string, PaymentRecord>();
   const entitlements = new Map<string, EntitlementRecord>(); // key: `${tenantId}:${userId}:${packageId}`
   const courseEnrolments = new Map<string, CourseEnrolmentRecord>(); // key: `${tenantId}:${userId}:${courseId}:${entitlementId}`
+  const lessonProgress = new Map<string, LessonProgressRecord>(); // key: `${tenantId}:${userId}:${lessonId}`
   const webhookEvents = new Set<string>();
   const guardianLinks = new Map<string, GuardianLinkRecord>();
   const consents: Array<ConsentRecordInput & { id: string; createdAt: Date }> = [];
@@ -1250,6 +1253,84 @@ export function createInMemoryStores(): PlatformStores {
     },
   };
 
+  const learningRepo: LearningRepository = {
+    async upsertLessonProgress(input) {
+      const now = input.now ?? new Date();
+      const key = `${input.tenantId}:${input.userId}:${input.lessonId}`;
+      const existing = lessonProgress.get(key);
+
+      const explicitStatus: LessonProgressStatus | undefined =
+        input.completed === true
+          ? "COMPLETED"
+          : input.completed === false
+            ? "IN_PROGRESS"
+            : input.status;
+
+      const nextWatched = Math.max(existing?.watchedSeconds ?? 0, input.watchedSeconds ?? 0);
+      const nextPosition =
+        input.lastPositionSeconds !== undefined
+          ? input.lastPositionSeconds
+          : (existing?.lastPositionSeconds ?? 0);
+      const nextPercent =
+        explicitStatus === "COMPLETED"
+          ? 100
+          : input.completionPercent !== undefined
+            ? input.completionPercent
+            : (existing?.completionPercent ?? 0);
+
+      const finalStatus: LessonProgressStatus =
+        explicitStatus ??
+        (nextPercent >= 100
+          ? "COMPLETED"
+          : nextPercent > 0 || nextWatched > 0
+            ? "IN_PROGRESS"
+            : (existing?.status ?? "IN_PROGRESS"));
+
+      const completedAt =
+        finalStatus === "COMPLETED" ? (existing?.completedAt ?? now) : null;
+
+      if (existing) {
+        existing.status = finalStatus;
+        existing.watchedSeconds = nextWatched;
+        existing.lastPositionSeconds = nextPosition;
+        existing.completionPercent = finalStatus === "COMPLETED" ? 100 : nextPercent;
+        existing.completedAt = completedAt;
+        existing.lastAccessedAt = now;
+        existing.updatedAt = now;
+        return { ...existing };
+      }
+
+      const created: LessonProgressRecord = {
+        id: randomUUID(),
+        tenantId: input.tenantId,
+        userId: input.userId,
+        courseId: input.courseId,
+        lessonId: input.lessonId,
+        status: finalStatus,
+        watchedSeconds: nextWatched,
+        lastPositionSeconds: nextPosition,
+        completionPercent: finalStatus === "COMPLETED" ? 100 : nextPercent,
+        completedAt,
+        lastAccessedAt: now,
+        updatedAt: now,
+      };
+      lessonProgress.set(key, created);
+      return { ...created };
+    },
+    async listProgressForUserInCourse(tenantId, userId, courseId) {
+      return [...lessonProgress.values()]
+        .filter((p) => p.tenantId === tenantId && p.userId === userId && p.courseId === courseId)
+        .sort((a, b) => b.lastAccessedAt.getTime() - a.lastAccessedAt.getTime())
+        .map((p) => ({ ...p }));
+    },
+    async listProgressForUser(tenantId, userId) {
+      return [...lessonProgress.values()]
+        .filter((p) => p.tenantId === tenantId && p.userId === userId)
+        .sort((a, b) => b.lastAccessedAt.getTime() - a.lastAccessedAt.getTime())
+        .map((p) => ({ ...p }));
+    },
+  };
+
   const consentRepo: ConsentRepository = {
     async record(input) {
       consents.push({ ...input, id: randomUUID(), createdAt: new Date() });
@@ -1321,6 +1402,7 @@ export function createInMemoryStores(): PlatformStores {
     tenants: tenantRepo,
     courses: courseRepo,
     commercial: commercialRepo,
+    learning: learningRepo,
     consents: consentRepo,
     audit: auditRepo,
   };

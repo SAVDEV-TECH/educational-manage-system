@@ -4,6 +4,7 @@ import type {
   EnrolmentStatus,
   EntitlementStatus,
   LessonContentType,
+  LessonProgressStatus,
   MediaStorageProvider,
   PackageAccessMode,
   PackageCourseSummary,
@@ -691,11 +692,48 @@ export interface CommercialRepository {
   ): Promise<boolean>;
 }
 
+export interface LessonProgressRecord {
+  id: string;
+  tenantId: string;
+  userId: string;
+  courseId: string;
+  lessonId: string;
+  status: LessonProgressStatus;
+  watchedSeconds: number;
+  lastPositionSeconds: number;
+  completionPercent: number;
+  completedAt: Date | null;
+  lastAccessedAt: Date;
+  updatedAt: Date;
+}
+
+export interface LearningRepository {
+  upsertLessonProgress(input: {
+    tenantId: string;
+    userId: string;
+    courseId: string;
+    lessonId: string;
+    status?: LessonProgressStatus;
+    watchedSeconds?: number;
+    lastPositionSeconds?: number;
+    completionPercent?: number;
+    completed?: boolean;
+    now?: Date;
+  }): Promise<LessonProgressRecord>;
+  listProgressForUserInCourse(
+    tenantId: string,
+    userId: string,
+    courseId: string,
+  ): Promise<LessonProgressRecord[]>;
+  listProgressForUser(tenantId: string, userId: string): Promise<LessonProgressRecord[]>;
+}
+
 export interface PlatformStores {
   users: UserRepository;
   tenants: TenantRepository;
   courses: CourseRepository;
   commercial: CommercialRepository;
+  learning: LearningRepository;
   consents: ConsentRepository;
   audit: AuditRepository;
 }

@@ -107,3 +107,10 @@ Base path: `/api/v1`
 - `GET /api/v1/enrolments/mine`
 - `POST /api/v1/entitlements/sweep-expired`
 - `POST /api/v1/platform/entitlements/sweep-expired` (`SUPER_ADMIN`)
+
+## Phase 5 Endpoints (Student Learning & Guardian Oversight)
+- `GET /api/v1/learning/dashboard` (enrolled courses with progress/next lesson + published catalog)
+- `GET /api/v1/learning/courses/:courseId` (entitlement-gated syllabus; free preview lessons unlocked, paid lessons locked without active enrolment)
+- `POST /api/v1/learning/courses/:courseId/lessons/:lessonId/playback` (15-min HMAC-signed Cloudflare Stream playback token + signed R2 attachment URLs)
+- `PUT /api/v1/learning/courses/:courseId/lessons/:lessonId/progress` (update watch time, resume position, completion; continues working during `SOFT_FROZEN`)
+- `GET /api/v1/learning/guardian/children/:childUserId/overview` (strictly linked-child entitlements, course progress, and recent activity)

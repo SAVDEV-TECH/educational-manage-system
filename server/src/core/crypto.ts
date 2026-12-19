@@ -47,6 +47,49 @@ export function verifyHmacSha512Hex(payload: string, signatureHex: string, secre
   return timingSafeEqual(expected, actual);
 }
 
+export interface SignedMediaTokenPayload {
+  tenantId: string;
+  userId: string;
+  courseId: string;
+  lessonId: string;
+  resourceKey: string;
+  exp: number;
+}
+
+export function signMediaToken(
+  payload: Omit<SignedMediaTokenPayload, "exp">,
+  secret: string,
+  ttlSeconds = 900,
+): { token: string; expiresAt: Date } {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const header = base64UrlEncode(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const body = base64UrlEncode(JSON.stringify({ ...payload, exp }));
+  const sig = createHmac("sha256", secret).update(`${header}.${body}`).digest("base64url");
+  return {
+    token: `${header}.${body}.${sig}`,
+    expiresAt: new Date(exp * 1000),
+  };
+}
+
+export function verifyMediaToken(token: string, secret: string): SignedMediaTokenPayload | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [header, body, signature] = parts;
+  if (!header || !body || !signature) return null;
+  const expectedSig = createHmac("sha256", secret).update(`${header}.${body}`).digest();
+  const actualSig = Buffer.from(signature, "base64url");
+  if (expectedSig.length !== actualSig.length || !timingSafeEqual(expectedSig, actualSig)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(base64UrlDecode(body)) as SignedMediaTokenPayload;
+    if (!parsed.exp || parsed.exp <= Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export interface AccessTokenPayload {
   sub: string;
   sid: string;

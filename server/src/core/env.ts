@@ -35,6 +35,10 @@ const envSchema = z.object({
   PAYSTACK_SECRET_KEY: z.string().default("sk_test_local_placeholder"),
   PAYSTACK_WEBHOOK_SECRET: z.string().default("whsec_local_placeholder"),
   PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(5000).default(500),
+  MEDIA_SIGNING_SECRET: z
+    .string()
+    .min(16)
+    .default("local-dev-media-signing-secret-change-in-production"),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

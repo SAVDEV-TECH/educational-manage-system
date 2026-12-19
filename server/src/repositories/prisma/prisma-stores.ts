@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from "@prisma/client";
-import type { CourseStatus, PlatformRole, TenantRole } from "@edu/types";
+import type { CourseStatus, LessonProgressStatus, PlatformRole, TenantRole } from "@edu/types";
 import { ConflictError, NotFoundError, ValidationError } from "../../core/errors.js";
 import type {
   CourseEnrolmentRecord,
@@ -10,6 +10,7 @@ import type {
   EntitlementRecord,
   LearningPackageRecord,
   LessonAttachmentRecord,
+  LessonProgressRecord,
   PackageSnapshot,
   PaymentRecord,
   PlatformStores,
@@ -1913,6 +1914,104 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
           }
           throw err;
         }
+      },
+    },
+
+    learning: {
+      async upsertLessonProgress(input) {
+        return withTenantRls(prisma, input.tenantId, enableRls, async (tx) => {
+          const now = input.now ?? new Date();
+          const existing = await tx.lessonProgress.findUnique({
+            where: {
+              tenantId_userId_lessonId: {
+                tenantId: input.tenantId,
+                userId: input.userId,
+                lessonId: input.lessonId,
+              },
+            },
+          });
+
+          const explicitStatus: LessonProgressStatus | undefined =
+            input.completed === true
+              ? "COMPLETED"
+              : input.completed === false
+                ? "IN_PROGRESS"
+                : input.status;
+
+          const nextWatched = Math.max(existing?.watchedSeconds ?? 0, input.watchedSeconds ?? 0);
+          const nextPosition =
+            input.lastPositionSeconds !== undefined
+              ? input.lastPositionSeconds
+              : (existing?.lastPositionSeconds ?? 0);
+          const nextPercent =
+            explicitStatus === "COMPLETED"
+              ? 100
+              : input.completionPercent !== undefined
+                ? input.completionPercent
+                : (existing?.completionPercent ?? 0);
+
+          const finalStatus: LessonProgressStatus =
+            explicitStatus ??
+            (nextPercent >= 100
+              ? "COMPLETED"
+              : nextPercent > 0 || nextWatched > 0
+                ? "IN_PROGRESS"
+                : (existing?.status ?? "IN_PROGRESS"));
+
+          const completedAt =
+            finalStatus === "COMPLETED" ? (existing?.completedAt ?? now) : null;
+          const finalPercent = finalStatus === "COMPLETED" ? 100 : nextPercent;
+
+          const row = await tx.lessonProgress.upsert({
+            where: {
+              tenantId_userId_lessonId: {
+                tenantId: input.tenantId,
+                userId: input.userId,
+                lessonId: input.lessonId,
+              },
+            },
+            update: {
+              status: finalStatus,
+              watchedSeconds: nextWatched,
+              lastPositionSeconds: nextPosition,
+              completionPercent: finalPercent,
+              completedAt,
+              lastAccessedAt: now,
+            },
+            create: {
+              tenantId: input.tenantId,
+              userId: input.userId,
+              courseId: input.courseId,
+              lessonId: input.lessonId,
+              status: finalStatus,
+              watchedSeconds: nextWatched,
+              lastPositionSeconds: nextPosition,
+              completionPercent: finalPercent,
+              completedAt,
+              lastAccessedAt: now,
+            },
+          });
+
+          return row as LessonProgressRecord;
+        });
+      },
+      async listProgressForUserInCourse(tenantId, userId, courseId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.lessonProgress.findMany({
+            where: { tenantId, userId, courseId },
+            orderBy: { lastAccessedAt: "desc" },
+          });
+          return rows as LessonProgressRecord[];
+        });
+      },
+      async listProgressForUser(tenantId, userId) {
+        return withTenantRls(prisma, tenantId, enableRls, async (tx) => {
+          const rows = await tx.lessonProgress.findMany({
+            where: { tenantId, userId },
+            orderBy: { lastAccessedAt: "desc" },
+          });
+          return rows as LessonProgressRecord[];
+        });
       },
     },
 
