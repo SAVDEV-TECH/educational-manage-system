@@ -44,6 +44,15 @@ pnpm test:integration
 pnpm exec turbo run build --ui=stream
 ```
 
+## Deploying to Vercel
+
+This monorepo deploys as a single full-stack Vercel project (`apps/web` serves both the Next.js App Router frontend and the embedded Fastify REST API at `/api/v1/*` and `/api/health`):
+
+- **Root Directory:** `apps/web`
+- **Framework Preset:** Next.js (configured via `apps/web/vercel.json`)
+- **Database:** Set `DATABASE_URL` (PostgreSQL, e.g. Neon / Supabase / Vercel Postgres) and run `pnpm db:migrate && pnpm db:seed` for persistent production storage. When `DATABASE_URL` is omitted, the API automatically falls back to the seeded in-memory demo mode (`owner@acme.local` / `Password123!`).
+- **Production Secrets:** Set `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `COOKIE_SECRET`, `MFA_ENCRYPTION_KEY`, `MEDIA_SIGNING_SECRET`, and (when using Paystack) `PAYSTACK_SECRET_KEY` / `PAYSTACK_WEBHOOK_SECRET`.
+
 ## Documentation
 
 - [ADR-001: Architecture & Product Decisions](./docs/architecture/adr-001-phase1-decisions.md)

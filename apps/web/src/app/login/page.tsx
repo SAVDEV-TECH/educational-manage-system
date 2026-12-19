@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { EduApiClient, ApiClientError } from "@edu/api-client";
+import { ApiClientError } from "@edu/api-client";
 import { Button, Card } from "@edu/ui";
-
-const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1";
+import { createApiClient } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -21,7 +20,7 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const client = new EduApiClient({ baseUrl: apiBaseUrl });
+      const client = createApiClient();
       const result = await client.login({
         email,
         password,

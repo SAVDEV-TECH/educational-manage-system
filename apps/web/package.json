@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@edu/api-client": "workspace:*",
+    "@edu/server": "workspace:*",
     "@edu/types": "workspace:*",
     "@edu/ui": "workspace:*",
     "next": "^15.3.1",

@@ -34,8 +34,23 @@ export async function buildApp(options: BuildAppOptions) {
 
   app.setErrorHandler(errorHandler);
 
+  const allowedOrigins = new Set(
+    env.CORS_ORIGIN.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  for (const vercelHost of [
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+  ]) {
+    if (vercelHost) {
+      allowedOrigins.add(`https://${vercelHost.replace(/^https?:\/\//, "")}`);
+    }
+  }
+
   await app.register(cors, {
-    origin: env.CORS_ORIGIN.split(",").map((s) => s.trim()),
+    origin: Array.from(allowedOrigins),
     credentials: true,
   });
 
