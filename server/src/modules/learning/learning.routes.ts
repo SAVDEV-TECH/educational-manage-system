@@ -7,7 +7,12 @@ import {
   type CourseProgressSummaryView,
   type EnrolledCourseCardView,
   type EnrolmentStatus,
+  type GuardianActivityTimelineItemView,
+  type GuardianAssessmentPerformanceView,
+  type GuardianCertificateView,
   type GuardianChildOverviewView,
+  type GuardianPaymentSummaryView,
+  type GuardianPerformanceBand,
   type GuardianRecentActivityView,
   type LearnerAttachmentView,
   type LearnerCourseDetailView,
@@ -24,6 +29,8 @@ import { ok } from "../../core/envelope.js";
 import { AppError, ForbiddenError, NotFoundError } from "../../core/errors.js";
 import { requirePermission } from "../../core/rbac.js";
 import { createR2DownloadUrl, createStreamSignedPlayback } from "../../integrations/cloudflare.js";
+import type { EmailService } from "../../integrations/email.js";
+import { notifyLinkedGuardians } from "../notifications/guardian-alerts.js";
 import type {
   CourseEnrolmentRecord,
   CourseLessonRecord,
@@ -259,6 +266,7 @@ export function registerLearningRoutes(
   stores: PlatformStores,
   resolveTenant: (req: never) => Promise<void>,
   env: AppEnv,
+  emailService?: EmailService,
 ) {
   // --- Student Learning Dashboard ---
 
@@ -580,6 +588,24 @@ export function registerLearningRoutes(
         throw new NotFoundError("Lesson not found");
       }
 
+      const [modulesBefore, lessonsBefore, progressBefore] = await Promise.all([
+        stores.courses.listModulesForCourse(tenantId, access.course.id),
+        stores.courses.listLessonsForCourse(tenantId, access.course.id),
+        stores.learning.listProgressForUserInCourse(tenantId, userId, access.course.id),
+      ]);
+      const publishedModIdsBefore = new Set(
+        modulesBefore.filter((m) => m.isPublished).map((m) => m.id),
+      );
+      const visibleLessonsBefore =
+        access.accessSource === "STAFF"
+          ? lessonsBefore
+          : lessonsBefore.filter((l) => publishedModIdsBefore.has(l.moduleId));
+      const summaryBefore = computeCourseSummary(
+        access.course.id,
+        visibleLessonsBefore,
+        progressBefore,
+      );
+
       const saved = await stores.learning.upsertLessonProgress({
         tenantId,
         userId,
@@ -592,21 +618,40 @@ export function registerLearningRoutes(
         completed: input.completed,
       });
 
-      const [modules, lessons, progressRows] = await Promise.all([
-        stores.courses.listModulesForCourse(tenantId, access.course.id),
-        stores.courses.listLessonsForCourse(tenantId, access.course.id),
-        stores.learning.listProgressForUserInCourse(tenantId, userId, access.course.id),
-      ]);
-      const publishedModIds = new Set(modules.filter((m) => m.isPublished).map((m) => m.id));
-      const visibleLessons =
-        access.accessSource === "STAFF"
-          ? lessons
-          : lessons.filter((l) => publishedModIds.has(l.moduleId));
+      const progressRows = await stores.learning.listProgressForUserInCourse(
+        tenantId,
+        userId,
+        access.course.id,
+      );
+      const courseSummary = computeCourseSummary(
+        access.course.id,
+        visibleLessonsBefore,
+        progressRows,
+      );
+
+      if (
+        courseSummary.totalLessons > 0 &&
+        courseSummary.completionPercent === 100 &&
+        summaryBefore.completionPercent < 100
+      ) {
+        const tenant = request.tenantCtx!.tenant;
+        await notifyLinkedGuardians(stores, emailService, env, {
+          tenantId,
+          tenantName: tenant.name,
+          tenantSlug: tenant.slug,
+          childUserId: userId,
+          childFullName: request.auth!.fullName,
+          type: "SYSTEM",
+          title: `Course Completed: ${access.course.title}`,
+          body: `${request.auth!.fullName} completed all ${courseSummary.totalLessons} lesson(s) in "${access.course.title}".`,
+          metadata: { courseId: access.course.id, courseTitle: access.course.title, milestone: "COURSE_COMPLETED" },
+        });
+      }
 
       return reply.send(
         ok({
           progress: toProgressView(saved),
-          courseSummary: computeCourseSummary(access.course.id, visibleLessons, progressRows),
+          courseSummary,
         }),
       );
     },
@@ -637,10 +682,24 @@ export function registerLearningRoutes(
         throw new ForbiddenError("You do not have an active guardian link for this learner");
       }
 
-      const [entitlements, enrolments, progress] = await Promise.all([
+      const [
+        entitlements,
+        enrolments,
+        progress,
+        allCourses,
+        allAssessments,
+        allAttempts,
+        certificates,
+        payments,
+      ] = await Promise.all([
         stores.commercial.listEntitlementsForTenant(tenantId, { userId: match.childUserId }),
         stores.commercial.listEnrolmentsForUser(tenantId, match.childUserId),
         stores.learning.listProgressForUser(tenantId, match.childUserId),
+        stores.courses.listAllForTenant(tenantId),
+        stores.assessments.listAssessmentsForTenant(tenantId),
+        stores.assessments.listAttemptsForTenant(tenantId),
+        stores.assessments.listCertificatesForTenant(tenantId, match.childUserId),
+        stores.commercial.listPaymentsForTenant(tenantId, { studentUserId: match.childUserId }),
       ]);
 
       const { cards, lessonTitleMap } = await buildEnrolledCourseCards(
@@ -651,24 +710,232 @@ export function registerLearningRoutes(
         progress,
       );
 
+      const courseTitleById = new Map<string, string>();
+      for (const c of allCourses) {
+        courseTitleById.set(c.id, c.title);
+      }
+      for (const enr of enrolments) {
+        if (!courseTitleById.has(enr.courseId)) {
+          courseTitleById.set(enr.courseId, enr.courseTitle);
+        }
+      }
+
+      const assessmentById = new Map(allAssessments.map((a) => [a.id, a]));
+      const childAttempts = allAttempts
+        .filter((a) => a.userId === match.childUserId)
+        .sort((a, b) => {
+          const aTime = (a.gradedAt ?? a.submittedAt ?? a.startedAt).getTime();
+          const bTime = (b.gradedAt ?? b.submittedAt ?? b.startedAt).getTime();
+          return bTime - aTime;
+        });
+
+      const assessmentViews: GuardianAssessmentPerformanceView[] = childAttempts.map((att) => {
+        const meta = assessmentById.get(att.assessmentId);
+        return {
+          attemptId: att.id,
+          assessmentId: att.assessmentId,
+          assessmentTitle: att.assessmentTitle || meta?.title || "Assessment",
+          kind: meta?.kind ?? "QUIZ",
+          courseId: att.courseId,
+          courseTitle: courseTitleById.get(att.courseId) ?? "Course",
+          attemptNumber: att.attemptNumber,
+          status: att.status,
+          earnedPoints: att.earnedPoints,
+          totalPoints: att.totalPoints,
+          scorePercent: att.scorePercent,
+          passScorePercent: meta?.passScorePercent ?? 70,
+          passed: att.passed,
+          feedback: att.feedback,
+          startedAt: att.startedAt.toISOString(),
+          submittedAt: att.submittedAt ? att.submittedAt.toISOString() : null,
+          gradedAt: att.gradedAt ? att.gradedAt.toISOString() : null,
+        };
+      });
+
+      const gradedAttempts = assessmentViews.filter((a) => a.status === "GRADED");
+      const passedAttempts = gradedAttempts.filter((a) => a.passed).length;
+      const pendingGradingCount = assessmentViews.filter(
+        (a) => a.status === "SUBMITTED_PENDING_GRADE",
+      ).length;
+      const averageScorePercent =
+        gradedAttempts.length > 0
+          ? Math.round(
+              gradedAttempts.reduce((sum, a) => sum + a.scorePercent, 0) / gradedAttempts.length,
+            )
+          : null;
+      const highestScorePercent =
+        gradedAttempts.length > 0
+          ? Math.max(...gradedAttempts.map((a) => a.scorePercent))
+          : null;
+      const lowestScorePercent =
+        gradedAttempts.length > 0
+          ? Math.min(...gradedAttempts.map((a) => a.scorePercent))
+          : null;
+      const passRatePercent =
+        gradedAttempts.length > 0
+          ? Math.round((passedAttempts / gradedAttempts.length) * 100)
+          : null;
+
+      let performanceBand: GuardianPerformanceBand = "NO_DATA";
+      if (averageScorePercent !== null) {
+        if (averageScorePercent >= 80) {
+          performanceBand = "EXCELLENT";
+        } else if (averageScorePercent >= 60) {
+          performanceBand = "GOOD";
+        } else {
+          performanceBand = "NEEDS_ATTENTION";
+        }
+      }
+
+      const certificateViews: GuardianCertificateView[] = certificates
+        .slice()
+        .sort((a, b) => b.issuedAt.getTime() - a.issuedAt.getTime())
+        .map((c) => ({
+          id: c.id,
+          courseId: c.courseId,
+          courseTitle: c.courseTitle,
+          certificateCode: c.certificateCode,
+          status: c.status,
+          issuedAt: c.issuedAt.toISOString(),
+          revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
+          revokedReason: c.revokedReason,
+        }));
+      const certificatesEarned = certificateViews.filter((c) => c.status === "ISSUED").length;
+
+      const paymentViews: GuardianPaymentSummaryView[] = payments
+        .slice()
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((p) => ({
+          id: p.id,
+          packageName: p.packageName,
+          method: p.method,
+          status: p.status,
+          amountKobo: p.amountKobo,
+          currency: p.currency,
+          reference: p.reference,
+          createdAt: p.createdAt.toISOString(),
+          approvedAt: p.approvedAt ? p.approvedAt.toISOString() : null,
+          refundedAt: p.refundedAt ? p.refundedAt.toISOString() : null,
+        }));
+
       const nowMs = Date.now();
       const activeEntitlements = entitlements.filter(
         (e) => e.status === "ACTIVE" && e.expiresAt.getTime() > nowMs,
       ).length;
       const totalWatchedSeconds = progress.reduce((sum, p) => sum + p.watchedSeconds, 0);
 
-      const recentActivity: GuardianRecentActivityView[] = progress.slice(0, 15).map((p) => {
+      const sortedProgress = progress
+        .slice()
+        .sort((a, b) => b.lastAccessedAt.getTime() - a.lastAccessedAt.getTime());
+
+      const recentActivity: GuardianRecentActivityView[] = sortedProgress.slice(0, 15).map((p) => {
         const meta = lessonTitleMap.get(p.lessonId);
         return {
           courseId: p.courseId,
-          courseTitle: meta?.courseTitle ?? "Course",
+          courseTitle: meta?.courseTitle ?? courseTitleById.get(p.courseId) ?? "Course",
           lessonId: p.lessonId,
           lessonTitle: meta?.lessonTitle ?? "Lesson",
           status: p.status,
           completionPercent: p.completionPercent,
+          watchedMinutes: Math.round(p.watchedSeconds / 60),
+          completedAt: p.completedAt ? p.completedAt.toISOString() : null,
           lastAccessedAt: p.lastAccessedAt.toISOString(),
         };
       });
+
+      const timelineItems: GuardianActivityTimelineItemView[] = [];
+      for (const act of recentActivity) {
+        timelineItems.push({
+          id: `lesson-${act.lessonId}-${act.lastAccessedAt}`,
+          category: "LESSON",
+          title: act.status === "COMPLETED" ? `Completed: ${act.lessonTitle}` : `Studied: ${act.lessonTitle}`,
+          subtitle: `${act.courseTitle} · ${act.completionPercent}% complete${
+            act.watchedMinutes > 0 ? ` · ${act.watchedMinutes} min watched` : ""
+          }`,
+          badge: act.status === "COMPLETED" ? "COMPLETED" : `${act.completionPercent}%`,
+          tone: act.status === "COMPLETED" ? "success" : "brand",
+          occurredAt: act.completedAt ?? act.lastAccessedAt,
+        });
+      }
+      for (const att of assessmentViews.slice(0, 15)) {
+        const occurredAt = att.gradedAt ?? att.submittedAt ?? att.startedAt;
+        if (att.status === "GRADED") {
+          timelineItems.push({
+            id: `attempt-${att.attemptId}`,
+            category: "ASSESSMENT",
+            title: `${att.assessmentTitle} (Attempt #${att.attemptNumber})`,
+            subtitle: `${att.courseTitle} · Scored ${att.scorePercent}% (${att.earnedPoints}/${att.totalPoints} pts)${
+              att.feedback ? ` · Feedback: "${att.feedback}"` : ""
+            }`,
+            badge: att.passed ? `PASSED ${att.scorePercent}%` : `FAILED ${att.scorePercent}%`,
+            tone: att.passed ? "success" : "danger",
+            occurredAt,
+          });
+        } else if (att.status === "SUBMITTED_PENDING_GRADE") {
+          timelineItems.push({
+            id: `attempt-${att.attemptId}`,
+            category: "ASSESSMENT",
+            title: `Submitted ${att.assessmentTitle} (Attempt #${att.attemptNumber})`,
+            subtitle: `${att.courseTitle} · Awaiting teacher review`,
+            badge: "PENDING GRADE",
+            tone: "warning",
+            occurredAt,
+          });
+        } else {
+          timelineItems.push({
+            id: `attempt-${att.attemptId}`,
+            category: "ASSESSMENT",
+            title: `Started ${att.assessmentTitle} (Attempt #${att.attemptNumber})`,
+            subtitle: `${att.courseTitle} · Currently in progress`,
+            badge: "IN PROGRESS",
+            tone: "brand",
+            occurredAt,
+          });
+        }
+      }
+      for (const cert of certificateViews.slice(0, 10)) {
+        timelineItems.push({
+          id: `cert-${cert.id}`,
+          category: "CERTIFICATE",
+          title:
+            cert.status === "ISSUED"
+              ? `Certificate Earned: ${cert.courseTitle}`
+              : `Certificate Revoked: ${cert.courseTitle}`,
+          subtitle: `Code ${cert.certificateCode}${cert.revokedReason ? ` · ${cert.revokedReason}` : ""}`,
+          badge: cert.status,
+          tone: cert.status === "ISSUED" ? "success" : "danger",
+          occurredAt: cert.revokedAt ?? cert.issuedAt,
+        });
+      }
+      for (const pay of paymentViews.slice(0, 10)) {
+        const naira = `₦${(pay.amountKobo / 100).toLocaleString("en-NG")}`;
+        timelineItems.push({
+          id: `pay-${pay.id}`,
+          category: "PAYMENT",
+          title: `Package Payment: ${pay.packageName}`,
+          subtitle: `${naira} · ${pay.method.replaceAll("_", " ")} · Ref ${pay.reference}`,
+          badge: pay.status,
+          tone:
+            pay.status === "SUCCEEDED"
+              ? "success"
+              : pay.status === "REFUNDED" || pay.status === "CHARGEBACK" || pay.status === "FAILED"
+                ? "danger"
+                : "warning",
+          occurredAt: pay.refundedAt ?? pay.approvedAt ?? pay.createdAt,
+        });
+      }
+
+      timelineItems.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+
+      const activityDates: number[] = [];
+      if (sortedProgress[0]) activityDates.push(sortedProgress[0].lastAccessedAt.getTime());
+      if (childAttempts[0]) {
+        activityDates.push(
+          (childAttempts[0].gradedAt ?? childAttempts[0].submittedAt ?? childAttempts[0].startedAt).getTime(),
+        );
+      }
+      const lastActiveAt =
+        activityDates.length > 0 ? new Date(Math.max(...activityDates)).toISOString() : null;
 
       const overview: GuardianChildOverviewView = {
         child: {
@@ -685,6 +952,22 @@ export function registerLearningRoutes(
           ).length,
           totalLessonsCompleted: progress.filter((p) => p.status === "COMPLETED").length,
           totalWatchMinutes: Math.round(totalWatchedSeconds / 60),
+          averageScorePercent,
+          passRatePercent,
+          certificatesEarned,
+          lastActiveAt,
+        },
+        performance: {
+          averageScorePercent,
+          highestScorePercent,
+          lowestScorePercent,
+          totalAttempts: assessmentViews.length,
+          gradedAttempts: gradedAttempts.length,
+          passedAttempts,
+          pendingGradingCount,
+          passRatePercent,
+          certificatesEarned,
+          performanceBand,
         },
         entitlements: entitlements.map((e) => ({
           id: e.id,
@@ -694,7 +977,11 @@ export function registerLearningRoutes(
           expiresAt: e.expiresAt.toISOString(),
         })),
         courses: cards,
+        assessments: assessmentViews,
+        certificates: certificateViews,
+        payments: paymentViews,
         recentActivity,
+        activityTimeline: timelineItems.slice(0, 30),
       };
 
       return reply.send(ok(overview));

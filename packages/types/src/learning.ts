@@ -1,6 +1,12 @@
 import { z } from "zod";
+import type { AssessmentKind, AttemptStatus, CertificateStatus } from "./assessments.js";
 import type { CourseLevel, LessonContentType, VideoProvider } from "./courses.js";
-import type { EnrolmentStatus, EntitlementStatus } from "./commercial.js";
+import type {
+  EnrolmentStatus,
+  EntitlementStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from "./commercial.js";
 
 export const LESSON_PROGRESS_STATUSES = ["NOT_STARTED", "IN_PROGRESS", "COMPLETED"] as const;
 export type LessonProgressStatus = (typeof LESSON_PROGRESS_STATUSES)[number];
@@ -162,7 +168,82 @@ export interface GuardianRecentActivityView {
   lessonTitle: string;
   status: LessonProgressStatus;
   completionPercent: number;
+  watchedMinutes: number;
+  completedAt: string | null;
   lastAccessedAt: string;
+}
+
+export type GuardianPerformanceBand =
+  | "EXCELLENT"
+  | "GOOD"
+  | "NEEDS_ATTENTION"
+  | "NO_DATA";
+
+export interface GuardianPerformanceSummaryView {
+  averageScorePercent: number | null;
+  highestScorePercent: number | null;
+  lowestScorePercent: number | null;
+  totalAttempts: number;
+  gradedAttempts: number;
+  passedAttempts: number;
+  pendingGradingCount: number;
+  passRatePercent: number | null;
+  certificatesEarned: number;
+  performanceBand: GuardianPerformanceBand;
+}
+
+export interface GuardianAssessmentPerformanceView {
+  attemptId: string;
+  assessmentId: string;
+  assessmentTitle: string;
+  kind: AssessmentKind;
+  courseId: string;
+  courseTitle: string;
+  attemptNumber: number;
+  status: AttemptStatus;
+  earnedPoints: number;
+  totalPoints: number;
+  scorePercent: number;
+  passScorePercent: number;
+  passed: boolean;
+  feedback: string | null;
+  startedAt: string;
+  submittedAt: string | null;
+  gradedAt: string | null;
+}
+
+export interface GuardianCertificateView {
+  id: string;
+  courseId: string;
+  courseTitle: string;
+  certificateCode: string;
+  status: CertificateStatus;
+  issuedAt: string;
+  revokedAt: string | null;
+  revokedReason: string | null;
+}
+
+export interface GuardianPaymentSummaryView {
+  id: string;
+  packageName: string;
+  method: PaymentMethod;
+  status: PaymentStatus;
+  amountKobo: number;
+  currency: "NGN";
+  reference: string;
+  createdAt: string;
+  approvedAt: string | null;
+  refundedAt: string | null;
+}
+
+export interface GuardianActivityTimelineItemView {
+  id: string;
+  category: "LESSON" | "ASSESSMENT" | "CERTIFICATE" | "PAYMENT";
+  title: string;
+  subtitle: string;
+  badge: string;
+  tone: "success" | "brand" | "warning" | "danger" | "neutral";
+  occurredAt: string;
 }
 
 export interface GuardianChildOverviewView {
@@ -178,8 +259,17 @@ export interface GuardianChildOverviewView {
     completedCourses: number;
     totalLessonsCompleted: number;
     totalWatchMinutes: number;
+    averageScorePercent: number | null;
+    passRatePercent: number | null;
+    certificatesEarned: number;
+    lastActiveAt: string | null;
   };
+  performance: GuardianPerformanceSummaryView;
   entitlements: GuardianChildEntitlementView[];
   courses: EnrolledCourseCardView[];
+  assessments: GuardianAssessmentPerformanceView[];
+  certificates: GuardianCertificateView[];
+  payments: GuardianPaymentSummaryView[];
   recentActivity: GuardianRecentActivityView[];
+  activityTimeline: GuardianActivityTimelineItemView[];
 }

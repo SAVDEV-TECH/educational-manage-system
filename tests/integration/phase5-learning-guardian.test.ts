@@ -450,4 +450,211 @@ describe("Phase 5 Student Learning Experience & Guardian Oversight", () => {
     });
     expect(afterRevoke.statusCode).toBe(403);
   });
+
+  it("exposes full child performance (grades, teacher feedback, certificates, payments, timeline) and dispatches automatic parent alerts", async () => {
+    const owner = await registerUser("owner-gp@edu.ng", "GP Owner");
+    const parent = await registerUser("parent-gp@edu.ng", "Mrs. Adebayo");
+    const child = await registerUser("child-gp@edu.ng", "Tunde Adebayo");
+    const otherParent = await registerUser("other-parent-gp@edu.ng", "Other Parent");
+
+    const tenant = await createTenant(owner.data.accessToken, "Victoria Academy", "victoria-acad");
+    const ownerHeaders = { authorization: `Bearer ${owner.data.accessToken}`, "x-tenant-id": tenant.id };
+    const parentHeaders = { authorization: `Bearer ${parent.data.accessToken}`, "x-tenant-id": tenant.id };
+    const otherParentHeaders = { authorization: `Bearer ${otherParent.data.accessToken}`, "x-tenant-id": tenant.id };
+    const childHeaders = { authorization: `Bearer ${child.data.accessToken}`, "x-tenant-id": tenant.id };
+
+    await inviteAndAccept(owner.data.accessToken, tenant.id, "parent-gp@edu.ng", parent.data.accessToken, ["PARENT_GUARDIAN"]);
+    await inviteAndAccept(owner.data.accessToken, tenant.id, "other-parent-gp@edu.ng", otherParent.data.accessToken, ["PARENT_GUARDIAN"]);
+    await inviteAndAccept(owner.data.accessToken, tenant.id, "child-gp@edu.ng", child.data.accessToken, ["STUDENT"]);
+
+    const { courseId, lesson1Id, lesson2Id, packageId } = await setupPublishedCourseWithPackage(
+      owner.data.accessToken,
+      tenant.id,
+    );
+
+    // Link parent to child
+    const linkRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/users/guardian-links",
+      headers: ownerHeaders,
+      payload: {
+        guardianUserId: parent.data.user.id,
+        childUserId: child.data.user.id,
+        relationship: "PARENT",
+        consentGranted: true,
+      },
+    });
+    expect(linkRes.statusCode).toBe(201);
+
+    // Enroll child via approved offline payment
+    const payRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/payments/offline",
+      headers: parentHeaders,
+      payload: {
+        packageId,
+        studentUserId: child.data.user.id,
+        method: "OFFLINE_BANK_TRANSFER",
+        externalReference: "VIC-PAY-99",
+      },
+    });
+    expect(payRes.statusCode).toBe(201);
+    await app.inject({
+      method: "POST",
+      url: `/api/v1/payments/${payRes.json().data.id}/approve`,
+      headers: ownerHeaders,
+      payload: {},
+    });
+
+    // Create published quiz (MCQ + SHORT_ANSWER) so we test both submission & manual grading alerts
+    const quizRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/courses/${courseId}/assessments`,
+      headers: ownerHeaders,
+      payload: {
+        title: "Midterm Calculus Exam",
+        kind: "EXAM",
+        passScorePercent: 70,
+        isPublished: true,
+        questions: [
+          {
+            questionType: "MCQ",
+            prompt: "Derivative of x^2?",
+            options: ["2x", "x", "x^3"],
+            correctAnswer: "2x",
+            points: 50,
+          },
+          {
+            questionType: "SHORT_ANSWER",
+            prompt: "Explain the chain rule briefly.",
+            options: [],
+            points: 50,
+          },
+        ],
+      },
+    });
+    expect(quizRes.statusCode).toBe(201);
+    const assessment = quizRes.json().data;
+    const mcqId = assessment.questions[0].id as string;
+    const shortId = assessment.questions[1].id as string;
+
+    // Child completes BOTH lessons (triggers 100% course completion alert to parent)
+    await app.inject({
+      method: "PUT",
+      url: `/api/v1/learning/courses/${courseId}/lessons/${lesson1Id}/progress`,
+      headers: childHeaders,
+      payload: { completed: true, watchedSeconds: 600 },
+    });
+    await app.inject({
+      method: "PUT",
+      url: `/api/v1/learning/courses/${courseId}/lessons/${lesson2Id}/progress`,
+      headers: childHeaders,
+      payload: { completed: true, watchedSeconds: 1200 },
+    });
+
+    // Child starts & submits exam
+    const startRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/assessments/${assessment.id}/attempts`,
+      headers: childHeaders,
+    });
+    expect(startRes.statusCode).toBe(201);
+    const attemptId = startRes.json().data.attempt.id as string;
+
+    const submitRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/assessments/${assessment.id}/attempts/${attemptId}/submit`,
+      headers: childHeaders,
+      payload: {
+        answers: {
+          [mcqId]: "2x",
+          [shortId]: "Multiply outer derivative by inner derivative.",
+        },
+      },
+    });
+    expect(submitRes.statusCode).toBe(200);
+
+    // Teacher grades short answer -> 90% with encouraging feedback
+    const gradeRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/assessments/${assessment.id}/attempts/${attemptId}/grade`,
+      headers: ownerHeaders,
+      payload: {
+        questionScores: { [shortId]: 40 },
+        feedback: "Excellent clarity on the chain rule!",
+      },
+    });
+    expect(gradeRes.statusCode).toBe(200);
+
+    // Child claims verifiable certificate
+    const certRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/learning/courses/${courseId}/certificate`,
+      headers: childHeaders,
+    });
+    expect(certRes.statusCode).toBe(201);
+    const certCode = certRes.json().data.certificateCode as string;
+
+    // Parent inspects comprehensive Guardian Overview
+    const overviewRes = await app.inject({
+      method: "GET",
+      url: `/api/v1/learning/guardian/children/${child.data.user.id}/overview`,
+      headers: parentHeaders,
+    });
+    expect(overviewRes.statusCode).toBe(200);
+    const ov = overviewRes.json().data;
+
+    expect(ov.summary.averageScorePercent).toBe(90);
+    expect(ov.summary.passRatePercent).toBe(100);
+    expect(ov.summary.certificatesEarned).toBe(1);
+    expect(ov.summary.lastActiveAt).toBeTruthy();
+
+    expect(ov.performance.averageScorePercent).toBe(90);
+    expect(ov.performance.highestScorePercent).toBe(90);
+    expect(ov.performance.lowestScorePercent).toBe(90);
+    expect(ov.performance.passedAttempts).toBe(1);
+    expect(ov.performance.gradedAttempts).toBe(1);
+    expect(ov.performance.performanceBand).toBe("EXCELLENT");
+
+    expect(ov.assessments).toHaveLength(1);
+    expect(ov.assessments[0].assessmentTitle).toBe("Midterm Calculus Exam");
+    expect(ov.assessments[0].scorePercent).toBe(90);
+    expect(ov.assessments[0].passed).toBe(true);
+    expect(ov.assessments[0].feedback).toBe("Excellent clarity on the chain rule!");
+
+    expect(ov.certificates).toHaveLength(1);
+    expect(ov.certificates[0].certificateCode).toBe(certCode);
+
+    expect(ov.payments).toHaveLength(1);
+    expect(ov.payments[0].status).toBe("SUCCEEDED");
+    expect(ov.payments[0].amountKobo).toBe(1_200_000);
+
+    expect(ov.recentActivity[0].watchedMinutes).toBeGreaterThan(0);
+    const categories = new Set(ov.activityTimeline.map((t: { category: string }) => t.category));
+    expect(categories.has("LESSON")).toBe(true);
+    expect(categories.has("ASSESSMENT")).toBe(true);
+    expect(categories.has("CERTIFICATE")).toBe(true);
+    expect(categories.has("PAYMENT")).toBe(true);
+
+    // Linked parent received automatic notifications for course completion, exam submission, grade posted, and certificate
+    const parentNotifs = await app.inject({
+      method: "GET",
+      url: "/api/v1/notifications",
+      headers: parentHeaders,
+    });
+    expect(parentNotifs.statusCode).toBe(200);
+    const notifTitles = parentNotifs.json().data.items.map((n: { title: string }) => n.title);
+    expect(notifTitles.some((t: string) => t.includes("Course Completed"))).toBe(true);
+    expect(notifTitles.some((t: string) => t.includes("Grade Posted"))).toBe(true);
+    expect(notifTitles.some((t: string) => t.includes("Earned a Certificate"))).toBe(true);
+
+    // Unlinked parent received ZERO notifications for this child
+    const otherNotifs = await app.inject({
+      method: "GET",
+      url: "/api/v1/notifications",
+      headers: otherParentHeaders,
+    });
+    expect(otherNotifs.statusCode).toBe(200);
+    expect(otherNotifs.json().data.items).toHaveLength(0);
+  });
 });

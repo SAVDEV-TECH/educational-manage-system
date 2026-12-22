@@ -15,6 +15,7 @@ import {
   type CertificateView,
   type PublicCertificateVerificationView,
 } from "@edu/types";
+import type { AppEnv } from "../../core/env.js";
 import { ok } from "../../core/envelope.js";
 import {
   AppError,
@@ -25,6 +26,8 @@ import {
 } from "../../core/errors.js";
 import { requireAnyPermission, requirePermission } from "../../core/rbac.js";
 import { requireTenantWritable } from "../../core/tenant-context.js";
+import type { EmailService } from "../../integrations/email.js";
+import { notifyLinkedGuardians } from "../notifications/guardian-alerts.js";
 import type {
   AssessmentAttemptRecord,
   AssessmentQuestionRecord,
@@ -172,6 +175,8 @@ export function registerAssessmentRoutes(
   app: FastifyInstance,
   stores: PlatformStores,
   resolveTenant: (req: never) => Promise<void>,
+  env?: AppEnv,
+  emailService?: EmailService,
 ) {
   const editCoursePre = [
     resolveTenant as never,
@@ -529,6 +534,7 @@ export function registerAssessmentRoutes(
         ...(status === "GRADED" ? { gradedAt: now } : {}),
       });
 
+      const tenant = request.tenantCtx!.tenant;
       if (status === "GRADED") {
         await stores.notifications.create({
           tenantId,
@@ -538,6 +544,17 @@ export function registerAssessmentRoutes(
           body: `You scored ${scorePercent}% (${earnedPoints}/${totalPoints}) — ${passed ? "Passed" : "Did not pass"}.`,
           metadata: { assessmentId: assessment.id, attemptId: attempt.id, scorePercent, passed },
         });
+        await notifyLinkedGuardians(stores, emailService, env, {
+          tenantId,
+          tenantName: tenant.name,
+          tenantSlug: tenant.slug,
+          childUserId: userId,
+          childFullName: request.auth!.fullName,
+          type: "ASSESSMENT_GRADED",
+          title: `${request.auth!.fullName} completed ${assessment.title}`,
+          body: `${request.auth!.fullName} scored ${scorePercent}% (${earnedPoints}/${totalPoints}) on "${assessment.title}" — ${passed ? "Passed" : "Did not pass"}.`,
+          metadata: { assessmentId: assessment.id, attemptId: attempt.id, scorePercent, passed },
+        });
       } else {
         await stores.notifications.create({
           tenantId,
@@ -545,6 +562,17 @@ export function registerAssessmentRoutes(
           type: "ASSESSMENT_PENDING_GRADE",
           title: `Submitted: ${assessment.title}`,
           body: "Your short-answer responses have been submitted for teacher grading.",
+          metadata: { assessmentId: assessment.id, attemptId: attempt.id },
+        });
+        await notifyLinkedGuardians(stores, emailService, env, {
+          tenantId,
+          tenantName: tenant.name,
+          tenantSlug: tenant.slug,
+          childUserId: userId,
+          childFullName: request.auth!.fullName,
+          type: "ASSESSMENT_PENDING_GRADE",
+          title: `${request.auth!.fullName} submitted ${assessment.title}`,
+          body: `${request.auth!.fullName} submitted "${assessment.title}" for teacher grading.`,
           metadata: { assessmentId: assessment.id, attemptId: attempt.id },
         });
       }
@@ -649,6 +677,21 @@ export function registerAssessmentRoutes(
         metadata: { assessmentId: assessment.id, attemptId: attempt.id, scorePercent, passed },
       });
 
+      const tenant = request.tenantCtx!.tenant;
+      await notifyLinkedGuardians(stores, emailService, env, {
+        tenantId,
+        tenantName: tenant.name,
+        tenantSlug: tenant.slug,
+        childUserId: attempt.userId,
+        childFullName: attempt.userFullName,
+        type: "ASSESSMENT_GRADED",
+        title: `Grade Posted for ${attempt.userFullName}: ${assessment.title}`,
+        body: `${attempt.userFullName} scored ${scorePercent}% (${earnedPoints}/${totalPoints}) on "${assessment.title}" — ${passed ? "Passed" : "Did not pass"}.${
+          input.feedback ? ` Teacher feedback: ${input.feedback}` : ""
+        }`,
+        metadata: { assessmentId: assessment.id, attemptId: attempt.id, scorePercent, passed },
+      });
+
       await stores.audit.append({
         tenantId,
         actorUserId: request.auth!.userId,
@@ -744,6 +787,18 @@ export function registerAssessmentRoutes(
         type: "CERTIFICATE_ISSUED",
         title: `Certificate Issued: ${course.title}`,
         body: `Verification code: ${cert.certificateCode}`,
+        metadata: { certificateCode: cert.certificateCode, courseId: course.id },
+      });
+
+      await notifyLinkedGuardians(stores, emailService, env, {
+        tenantId: tenantCtx.tenant.id,
+        tenantName: tenantCtx.tenant.name,
+        tenantSlug: tenantCtx.tenant.slug,
+        childUserId: userId,
+        childFullName: request.auth!.fullName,
+        type: "CERTIFICATE_ISSUED",
+        title: `${request.auth!.fullName} Earned a Certificate`,
+        body: `${request.auth!.fullName} earned a verified certificate for "${course.title}" (Code: ${cert.certificateCode}).`,
         metadata: { certificateCode: cert.certificateCode, courseId: course.id },
       });
 

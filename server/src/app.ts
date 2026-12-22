@@ -143,8 +143,8 @@ export async function buildApp(options: BuildAppOptions) {
       registerPackageRoutes(v1, options.stores, resolveTenant as never);
       registerPaymentRoutes(v1, options.stores, resolveTenant as never, env);
       registerEntitlementRoutes(v1, options.stores, resolveTenant as never);
-      registerLearningRoutes(v1, options.stores, resolveTenant as never, env);
-      registerAssessmentRoutes(v1, options.stores, resolveTenant as never);
+      registerLearningRoutes(v1, options.stores, resolveTenant as never, env, emailService);
+      registerAssessmentRoutes(v1, options.stores, resolveTenant as never, env, emailService);
       registerAnalyticsRoutes(v1, options.stores, resolveTenant as never);
       registerNotificationRoutes(v1, options.stores, resolveTenant as never);
       registerAuditRoutes(v1, options.stores, resolveTenant as never);
