@@ -71,13 +71,15 @@ async function main() {
     });
   }
 
-  // 4. Seed two isolated demo tenants + users for local verification
+  // 4. Seed two isolated demo tenants + users for local/demo verification
   const demoUsers = [
     { email: "superadmin@platform.local", fullName: "Platform Super Admin", platformRole: "SUPER_ADMIN" },
-    { email: "owner@acme.local", fullName: "Acme Owner" },
-    { email: "teacher@acme.local", fullName: "Acme Teacher" },
-    { email: "student@acme.local", fullName: "Acme Student" },
-    { email: "owner@brightfuture.local", fullName: "BrightFuture Owner" },
+    { email: "owner@acme.local", fullName: "Adaeze Okafor" },
+    { email: "finance@acme.local", fullName: "Chinedu Balogun" },
+    { email: "teacher@acme.local", fullName: "Tunde Adeyemi" },
+    { email: "student@acme.local", fullName: "Zainab Musa" },
+    { email: "parent@acme.local", fullName: "Ibrahim Musa" },
+    { email: "owner@brightfuture.local", fullName: "Ngozi Eze" },
   ] as const;
 
   const userMap = new Map<string, string>();
@@ -159,11 +161,13 @@ async function main() {
   }
 
   await attachTenantRole(acme.id, "owner@acme.local", "INSTITUTION_OWNER");
+  await attachTenantRole(acme.id, "finance@acme.local", "FINANCE_OFFICER");
   await attachTenantRole(acme.id, "teacher@acme.local", "TEACHER");
   await attachTenantRole(acme.id, "student@acme.local", "STUDENT");
+  await attachTenantRole(acme.id, "parent@acme.local", "PARENT_GUARDIAN");
   await attachTenantRole(brightFuture.id, "owner@brightfuture.local", "INSTITUTION_OWNER");
 
-  console.log("Seeded Phase 1 baseline successfully.");
+  console.log("Seeded canonical roles, plans, and demo tenants successfully.");
 }
 
 main()
