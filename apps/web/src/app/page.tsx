@@ -413,6 +413,12 @@ export default function HomePage() {
             <Link href="/platform" className="hover:text-slate-900">
               Platform Ops
             </Link>
+            <Link href="/privacy" className="hover:text-slate-900">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="hover:text-slate-900">
+              Terms
+            </Link>
           </div>
           <span>© {new Date().getFullYear()} ScholarGrid · Multi-Tenant LMS</span>
         </div>
