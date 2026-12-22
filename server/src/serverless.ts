@@ -1,8 +1,50 @@
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { loadEnv } from "./core/env.js";
 import { seedInMemoryDemoData } from "./demo-seed.js";
 import { createInMemoryStores } from "./repositories/memory/in-memory-stores.js";
+
+function ensurePrismaQueryEnginePath(): void {
+  if (process.platform !== "linux" || process.env.PRISMA_QUERY_ENGINE_LIBRARY) {
+    return;
+  }
+
+  const engineFile = "libquery_engine-rhel-openssl-3.0.x.so.node";
+  const cwd = process.cwd();
+  const candidates = [
+    path.resolve(cwd, ".prisma", "client", engineFile),
+    path.resolve(cwd, "apps", "web", ".prisma", "client", engineFile),
+    path.resolve(cwd, "node_modules", ".prisma", "client", engineFile),
+    path.resolve(cwd, "..", "..", "node_modules", ".prisma", "client", engineFile),
+  ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      process.env.PRISMA_QUERY_ENGINE_LIBRARY = candidate;
+      return;
+    }
+  }
+
+  // Fallback: check pnpm store at monorepo root (/var/task/node_modules/.pnpm)
+  for (const base of [cwd, path.resolve(cwd, "..", "..")]) {
+    const pnpmDir = path.join(base, "node_modules", ".pnpm");
+    if (!existsSync(pnpmDir)) continue;
+    try {
+      for (const entry of readdirSync(pnpmDir)) {
+        if (!entry.startsWith("@prisma+client@")) continue;
+        const candidate = path.join(pnpmDir, entry, "node_modules", ".prisma", "client", engineFile);
+        if (existsSync(candidate)) {
+          process.env.PRISMA_QUERY_ENGINE_LIBRARY = candidate;
+          return;
+        }
+      }
+    } catch {
+      // Ignore directory read errors in restricted sandboxes
+    }
+  }
+}
 
 interface ServerlessState {
   appPromise: Promise<FastifyInstance> | null;
@@ -26,6 +68,7 @@ async function createServerlessApp(): Promise<FastifyInstance> {
     stores = createInMemoryStores();
     await seedInMemoryDemoData(stores);
   } else {
+    ensurePrismaQueryEnginePath();
     const [{ PrismaClient }, { createPrismaStores }] = await Promise.all([
       import("@prisma/client"),
       import("./repositories/prisma/prisma-stores.js"),

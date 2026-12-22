@@ -17,7 +17,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: monorepoRoot,
   outputFileTracingIncludes: {
     "/api/**": [
-      "../../node_modules/.pnpm/@prisma+client@*/node_modules/.prisma/client/**/*",
+      "./.prisma/client/**/*",
       "../../server/prisma/schema.prisma",
     ],
   },
