@@ -62,6 +62,11 @@ Before flipping `APP_ENV=production` and `NODE_ENV=production`, provision these 
    - Set `RESEND_API_KEY=re_...` and `EMAIL_FROM="Your Platform <noreply@yourdomain.com>"`.
    - Invitations (`/invite/[token]`) and password recovery (`/reset-password?token=...`) are dispatched automatically.
 
+7. **Google Sign-In & Google One Tap (Google Identity Services)**
+   - In Google Cloud Console → **APIs & Services → Credentials → Create OAuth client ID (Web application)**:
+     - Add **Authorized JavaScript origins**: `https://app.yourdomain.com` (or `https://educational-manage-system.vercel.app`) and `http://localhost:3000` for local testing.
+   - Copy the Client ID (`*.apps.googleusercontent.com`) and set `GOOGLE_CLIENT_ID` in Vercel Project Settings → Environment Variables (no client secret is required for Google Identity Services ID token verification; the backend cryptographically verifies RS256 signatures against Google's JWKS).
+
 ---
 
 ## 2. Database Migration & Initial Seed

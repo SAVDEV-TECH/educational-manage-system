@@ -7,6 +7,7 @@ import { ApiClientError } from "@edu/api-client";
 import { Alert, Button, Input } from "@edu/ui";
 import { createApiClient } from "@/lib/api";
 import { AuthShell } from "@/components/AuthShell";
+import { GoogleSignIn } from "@/components/GoogleSignIn";
 import { IconArrowRight } from "@/components/Icons";
 
 function slugify(value: string): string {
@@ -104,9 +105,19 @@ function RegisterForm() {
       subtitle={
         inviteToken
           ? "Set up your global account to join your invited institution workspace."
-          : "Register as a learner or spin up your own isolated academy in seconds."
+          : "Sign up with Google One Tap or create an account to launch your academy."
       }
     >
+      <GoogleSignIn mode="signup" enableOneTap inviteToken={inviteToken || null} />
+
+      <div className="my-5 flex items-center gap-3">
+        <div className="h-px flex-1 bg-slate-200" />
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          or register with email
+        </span>
+        <div className="h-px flex-1 bg-slate-200" />
+      </div>
+
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <Alert tone="danger">{error}</Alert>}
 

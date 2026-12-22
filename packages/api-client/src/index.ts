@@ -11,6 +11,7 @@ import type {
   AuditLogQueryInput,
   AuditLogView,
   AuthenticatedUserView,
+  AuthProvidersView,
   AuthTokenResponse,
   CertificateView,
   ChangePasswordInput,
@@ -36,6 +37,7 @@ import type {
   EntitlementSweepResultView,
   EntitlementView,
   ForgotPasswordInput,
+  GoogleAuthInput,
   GradeAttemptInput,
   GuardianChildOverviewView,
   GuardianLinkView,
@@ -222,6 +224,14 @@ export class EduApiClient {
 
   login(input: LoginInput): Promise<AuthTokenResponse> {
     return this.request("/auth/login", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  getAuthProviders(): Promise<AuthProvidersView> {
+    return this.request("/auth/providers");
+  }
+
+  loginWithGoogle(input: GoogleAuthInput): Promise<AuthTokenResponse & { isNewUser: boolean }> {
+    return this.request("/auth/google", { method: "POST", body: JSON.stringify(input) });
   }
 
   logout(): Promise<{ loggedOut: boolean }> {

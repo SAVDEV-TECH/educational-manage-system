@@ -4,12 +4,14 @@ import {
   changePasswordSchema,
   ERROR_CODES,
   forgotPasswordSchema,
+  googleAuthSchema,
   loginSchema,
   refreshSchema,
   registerSchema,
   resetPasswordSchema,
   verifyMfaSchema,
   type AuthenticatedUserView,
+  type AuthProvidersView,
 } from "@edu/types";
 import {
   decryptSecret,
@@ -27,6 +29,11 @@ import { ok } from "../../core/envelope.js";
 import { AppError, UnauthorizedError, ValidationError } from "../../core/errors.js";
 import { requireAuth } from "../../core/rbac.js";
 import { sendPasswordResetEmail, type EmailService } from "../../integrations/email.js";
+import {
+  isGoogleAuthConfigured,
+  verifyGoogleIdToken,
+  type GoogleIdTokenVerifier,
+} from "../../integrations/google-auth.js";
 import type { PlatformStores, UserRecord } from "../../repositories/contracts.js";
 
 function computeIsUnder13(dateOfBirth?: string, isMinorUnder13Flag?: boolean): boolean {
@@ -67,6 +74,7 @@ export function registerAuthRoutes(
   stores: PlatformStores,
   env: AppEnv,
   emailService?: EmailService,
+  googleVerifier: GoogleIdTokenVerifier = verifyGoogleIdToken,
 ) {
   const isProd = env.NODE_ENV === "production";
   const authRateLimit =
@@ -227,6 +235,102 @@ export function registerAuthRoutes(
       }),
     );
   });
+
+  app.get("/auth/providers", async (_request, reply) => {
+    const enabled = isGoogleAuthConfigured(env.GOOGLE_CLIENT_ID);
+    const providers: AuthProvidersView = {
+      google: {
+        enabled,
+        clientId: enabled ? env.GOOGLE_CLIENT_ID.trim() : null,
+      },
+    };
+    return reply.send(ok(providers));
+  });
+
+  app.post(
+    "/auth/google",
+    { ...(authRateLimit ? { config: authRateLimit } : {}) },
+    async (request, reply) => {
+      if (!isGoogleAuthConfigured(env.GOOGLE_CLIENT_ID)) {
+        throw new AppError(
+          503,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          "Google Sign-In is not configured on this server",
+        );
+      }
+
+      const input = googleAuthSchema.parse(request.body);
+      const identity = await googleVerifier(input.idToken, env.GOOGLE_CLIENT_ID.trim());
+
+      let user = await stores.users.findByEmail(identity.email);
+      let isNewUser = false;
+
+      if (!user) {
+        user = await stores.users.createUser({
+          email: identity.email,
+          passwordHash: hashPassword(generateOpaqueToken(32)),
+          fullName: identity.fullName,
+          isMinor: false,
+        });
+        isNewUser = true;
+
+        await stores.audit.append({
+          actorUserId: user.id,
+          action: "auth.google_user_registered",
+          resourceType: "user",
+          resourceId: user.id,
+          metadata: { googleSub: identity.sub },
+          ipAddress: request.ip,
+        });
+      }
+
+      if (user.status !== "ACTIVE") {
+        throw new UnauthorizedError("Account is not active");
+      }
+
+      let mfaVerified = false;
+      if (user.mfaEnabled) {
+        if (!input.totpCode) {
+          throw new AppError(403, ERROR_CODES.MFA_REQUIRED, "6-digit TOTP MFA code required");
+        }
+        if (!user.mfaSecretEncrypted) {
+          throw new UnauthorizedError("MFA configuration invalid");
+        }
+        const secret = decryptSecret(user.mfaSecretEncrypted, env.MFA_ENCRYPTION_KEY);
+        if (!verifyTotpCode(secret, input.totpCode)) {
+          throw new UnauthorizedError("Invalid MFA code");
+        }
+        mfaVerified = true;
+      }
+
+      const { accessToken, refreshToken } = await issueSessionTokens(
+        user,
+        mfaVerified,
+        request.headers["user-agent"] ?? null,
+        request.ip,
+      );
+      setAuthCookies(reply, accessToken, refreshToken);
+
+      await stores.audit.append({
+        actorUserId: user.id,
+        action: "auth.google_login_succeeded",
+        resourceType: "user",
+        resourceId: user.id,
+        metadata: { mfaVerified, isNewUser },
+        ipAddress: request.ip,
+      });
+
+      return reply.status(isNewUser ? 201 : 200).send(
+        ok({
+          user: await buildUserView(stores, user),
+          accessToken,
+          refreshToken,
+          expiresInSeconds: env.ACCESS_TOKEN_TTL_SECONDS,
+          isNewUser,
+        }),
+      );
+    },
+  );
 
   app.post("/auth/refresh", async (request, reply) => {
     const body = refreshSchema.parse(request.body ?? {});

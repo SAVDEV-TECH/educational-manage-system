@@ -7,6 +7,7 @@ import { loadEnv, type AppEnv } from "./core/env.js";
 import { errorHandler, ok } from "./core/envelope.js";
 import { buildTenantMiddleware } from "./core/tenant-context.js";
 import { createEmailService, type EmailService } from "./integrations/email.js";
+import type { GoogleIdTokenVerifier } from "./integrations/google-auth.js";
 import { registerAnalyticsRoutes } from "./modules/analytics/analytics.routes.js";
 import { registerAssessmentRoutes } from "./modules/assessments/assessments.routes.js";
 import { registerAuditRoutes } from "./modules/audit/audit.routes.js";
@@ -26,6 +27,7 @@ export interface BuildAppOptions {
   env?: AppEnv;
   logger?: boolean;
   emailService?: EmailService;
+  googleVerifier?: GoogleIdTokenVerifier;
 }
 
 export async function buildApp(options: BuildAppOptions) {
@@ -134,7 +136,7 @@ export async function buildApp(options: BuildAppOptions) {
 
   await app.register(
     async (v1) => {
-      registerAuthRoutes(v1, options.stores, env, emailService);
+      registerAuthRoutes(v1, options.stores, env, emailService, options.googleVerifier);
       registerTenantRoutes(v1, options.stores, resolveTenant as never);
       registerUserRoutes(v1, options.stores, resolveTenant as never, env, emailService);
       registerCourseRoutes(v1, options.stores, resolveTenant as never, env);

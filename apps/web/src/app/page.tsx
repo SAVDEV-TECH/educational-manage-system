@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { GoogleSignIn } from "@/components/GoogleSignIn";
 import {
   BrandLogo,
   IconArrowRight,
@@ -79,6 +80,7 @@ const ROLES = [
 export default function HomePage() {
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900">
+      <GoogleSignIn oneTapOnly enableOneTap />
       {/* Sticky Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/85 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">

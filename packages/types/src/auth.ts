@@ -53,6 +53,20 @@ export const changePasswordSchema = z.object({
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
+export const googleAuthSchema = z.object({
+  idToken: z.string().min(20).max(8192),
+  totpCode: z.string().regex(/^\d{6}$/).optional(),
+});
+
+export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
+
+export interface AuthProvidersView {
+  google: {
+    enabled: boolean;
+    clientId: string | null;
+  };
+}
+
 export interface AuthenticatedTenantMembership {
   tenantId: string;
   tenantSlug: string;

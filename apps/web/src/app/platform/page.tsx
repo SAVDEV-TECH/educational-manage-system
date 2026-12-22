@@ -13,6 +13,7 @@ import {
 } from "@edu/types";
 import { Alert, Badge, Button, Card, EmptyState, Input, Select, StatCard } from "@edu/ui";
 import { createApiClient } from "@/lib/api";
+import { GoogleSignIn } from "@/components/GoogleSignIn";
 import {
   BrandLogo,
   IconAudit,
@@ -189,7 +190,10 @@ export default function PlatformAdminPage() {
               {error ??
                 "This console is restricted to authenticated Platform Super-Admins and Support Agents."}
             </p>
-            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-left text-xs text-slate-600">
+            <div className="mt-5">
+              <GoogleSignIn mode="signin" enableOneTap nextPath="/platform" />
+            </div>
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-left text-xs text-slate-600">
               <div className="font-semibold text-slate-800">Demo Super-Admin Credentials</div>
               <div className="mt-1 font-mono text-[11px]">
                 Email: <span className="text-slate-900">superadmin@platform.local</span>

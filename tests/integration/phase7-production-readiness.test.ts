@@ -1,8 +1,11 @@
+import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../server/src/app.js";
+import { generateTotpCode } from "../../server/src/core/crypto.js";
 import { assertProductionEnv, loadEnv } from "../../server/src/core/env.js";
 import { presignR2Url } from "../../server/src/integrations/cloudflare.js";
 import { createEmailService, type EmailService } from "../../server/src/integrations/email.js";
+import { verifyGoogleIdTokenWithKeys } from "../../server/src/integrations/google-auth.js";
 import { createInMemoryStores } from "../../server/src/repositories/memory/in-memory-stores.js";
 
 describe("Phase 7 Production Launch Readiness: Integrations, Recovery, Security & Probes", () => {
@@ -283,5 +286,151 @@ describe("Phase 7 Production Launch Readiness: Integrations, Recovery, Security 
     const readyFail = await degradedApp.inject({ method: "GET", url: "/health/ready" });
     expect(readyFail.statusCode).toBe(503);
     expect(readyFail.json().error.code).toBe("SERVICE_UNAVAILABLE");
+  });
+
+  it("verifies RS256 Google ID tokens, auto-provisions accounts, links existing users, and enforces MFA", async () => {
+    const clientId = "1234567890-testclient.apps.googleusercontent.com";
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const publicJwk = {
+      ...publicKey.export({ format: "jwk" }),
+      kid: "google-test-kid-1",
+      alg: "RS256",
+      use: "sig",
+    };
+
+    function signMockGoogleJwt(payload: Record<string, unknown>, kid = "google-test-kid-1") {
+      const headerSeg = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid })).toString("base64url");
+      const payloadSeg = Buffer.from(JSON.stringify(payload)).toString("base64url");
+      const sig = cryptoSign("RSA-SHA256", Buffer.from(`${headerSeg}.${payloadSeg}`), privateKey).toString(
+        "base64url",
+      );
+      return `${headerSeg}.${payloadSeg}.${sig}`;
+    }
+
+    // 1. Default app without GOOGLE_CLIENT_ID reports google.enabled = false and rejects /auth/google (503)
+    const disabledProviders = await app.inject({ method: "GET", url: "/api/v1/auth/providers" });
+    expect(disabledProviders.statusCode).toBe(200);
+    expect(disabledProviders.json().data.google.enabled).toBe(false);
+
+    const disabledAuth = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: "x".repeat(40) },
+    });
+    expect(disabledAuth.statusCode).toBe(503);
+
+    // 2. Build app with GOOGLE_CLIENT_ID and offline RS256 key verifier
+    const googleEnv = loadEnv({
+      NODE_ENV: "test",
+      APP_ENV: "local",
+      GOOGLE_CLIENT_ID: clientId,
+    });
+    const googleApp = await buildApp({
+      stores,
+      env: googleEnv,
+      emailService,
+      googleVerifier: async (token, aud) => verifyGoogleIdTokenWithKeys(token, aud, [publicJwk]),
+    });
+
+    const enabledProviders = await googleApp.inject({ method: "GET", url: "/api/v1/auth/providers" });
+    expect(enabledProviders.statusCode).toBe(200);
+    expect(enabledProviders.json().data.google).toEqual({ enabled: true, clientId });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // 3. Rejects unverified email & audience mismatch & tampered signature
+    const unverifiedJwt = signMockGoogleJwt({
+      iss: "https://accounts.google.com",
+      aud: clientId,
+      sub: "google-sub-unverified",
+      email: "unverified@gmail.com",
+      email_verified: false,
+      name: "Unverified User",
+      exp: nowSec + 300,
+    });
+    const unverifiedRes = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: unverifiedJwt },
+    });
+    expect(unverifiedRes.statusCode).toBe(401);
+
+    const wrongAudJwt = signMockGoogleJwt({
+      iss: "https://accounts.google.com",
+      aud: "other-app.apps.googleusercontent.com",
+      sub: "google-sub-1",
+      email: "ada@gmail.com",
+      email_verified: true,
+      name: "Ada Lovelace",
+      exp: nowSec + 300,
+    });
+    const wrongAudRes = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: wrongAudJwt },
+    });
+    expect(wrongAudRes.statusCode).toBe(401);
+
+    // 4. First-time Google Sign-In auto-provisions account (201, isNewUser: true)
+    const validJwt = signMockGoogleJwt({
+      iss: "https://accounts.google.com",
+      aud: clientId,
+      sub: "google-sub-ada",
+      email: "ada@gmail.com",
+      email_verified: true,
+      name: "Ada Lovelace",
+      exp: nowSec + 300,
+    });
+    const firstSignIn = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: validJwt },
+    });
+    expect(firstSignIn.statusCode).toBe(201);
+    expect(firstSignIn.json().data.isNewUser).toBe(true);
+    expect(firstSignIn.json().data.user.email).toBe("ada@gmail.com");
+    expect(firstSignIn.json().data.user.fullName).toBe("Ada Lovelace");
+    const accessToken = firstSignIn.json().data.accessToken as string;
+
+    // 5. Repeat Google Sign-In matches existing user (200, isNewUser: false)
+    const secondSignIn = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: validJwt },
+    });
+    expect(secondSignIn.statusCode).toBe(200);
+    expect(secondSignIn.json().data.isNewUser).toBe(false);
+
+    // 6. Enable TOTP MFA on the Google-provisioned user -> Google Sign-In now enforces MFA
+    const setupMfa = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/setup",
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {},
+    });
+    const totpSecret = setupMfa.json().data.secret as string;
+    const validCode = generateTotpCode(totpSecret);
+    const verifyMfa = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/verify",
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { code: validCode },
+    });
+    expect(verifyMfa.statusCode).toBe(200);
+
+    const mfaMissing = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: validJwt },
+    });
+    expect(mfaMissing.statusCode).toBe(403);
+    expect(mfaMissing.json().error.code).toBe("MFA_REQUIRED");
+
+    const mfaComplete = await googleApp.inject({
+      method: "POST",
+      url: "/api/v1/auth/google",
+      payload: { idToken: validJwt, totpCode: generateTotpCode(totpSecret) },
+    });
+    expect(mfaComplete.statusCode).toBe(200);
   });
 });

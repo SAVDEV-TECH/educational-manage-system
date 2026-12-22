@@ -40,6 +40,7 @@ const envSchema = z.object({
   MEDIA_SIGNING_SECRET: z.string().min(16).default(DEFAULT_MEDIA_SECRET),
   RESEND_API_KEY: z.string().default(""),
   EMAIL_FROM: z.string().default("noreply@educational-platform.local"),
+  GOOGLE_CLIENT_ID: z.string().default(""),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
