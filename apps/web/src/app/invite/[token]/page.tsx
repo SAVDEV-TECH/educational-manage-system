@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ApiClientError } from "@edu/api-client";
 import type { AuthenticatedUserView } from "@edu/types";
-import { Alert, Button, Card } from "@edu/ui";
+import { Alert, Button } from "@edu/ui";
 import { createApiClient } from "@/lib/api";
+import { AuthShell } from "@/components/AuthShell";
+import { IconArrowRight } from "@/components/Icons";
 
 export default function AcceptInvitePage() {
   const params = useParams<{ token: string }>();
@@ -47,66 +49,71 @@ export default function AcceptInvitePage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md items-center px-6">
-      <Card
-        className="w-full"
-        title="Institution Invitation"
-        description="Accept your workspace invite to join with your assigned role."
-      >
-        <div className="space-y-4">
-          {error && <Alert tone="danger">{error}</Alert>}
+    <AuthShell
+      title="Institution Invitation"
+      subtitle="Accept your workspace invite to join with your assigned staff or student role."
+    >
+      <div className="space-y-4">
+        {error && <Alert tone="danger">{error}</Alert>}
 
-          {checking ? (
-            <p className="text-sm text-slate-500">Checking your session...</p>
-          ) : user ? (
-            <>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                Signed in as <strong>{user.fullName}</strong> ({user.email}).
-                <br />
-                Make sure this matches the invited email address.
-              </div>
-              <Button
-                type="button"
-                className="w-full"
-                disabled={submitting}
-                onClick={() => void handleAccept()}
-              >
-                {submitting ? "Joining workspace..." : "Accept Invitation"}
-              </Button>
-              <p className="text-center text-xs text-slate-500">
-                Wrong account?{" "}
-                <Link
-                  href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
-                  className="font-semibold text-slate-900 underline"
-                >
-                  Switch account
-                </Link>
+        {checking ? (
+          <div className="space-y-3 py-4">
+            <div className="h-4 w-3/4 animate-pulse rounded bg-slate-200" />
+            <div className="h-10 w-full animate-pulse rounded-xl bg-slate-100" />
+          </div>
+        ) : user ? (
+          <>
+            <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 text-xs text-slate-700">
+              Signed in as <strong className="text-slate-900">{user.fullName}</strong> (
+              <span className="font-mono">{user.email}</span>).
+              <p className="mt-1 text-slate-500">
+                Confirm this matches the email address that received the invitation.
               </p>
-            </>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-sm text-slate-600">
-                Sign in with your existing account or create a new account using the email address
-                that received this invitation.
-              </p>
-              <div className="flex flex-col gap-2">
-                <Link
-                  href={`/register?invite=${encodeURIComponent(token)}`}
-                  className="rounded-lg bg-slate-900 px-4 py-2.5 text-center text-sm font-medium text-white hover:bg-slate-800"
-                >
-                  Create Account &amp; Accept
-                </Link>
-                <Link
-                  href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Sign In to Accept
-                </Link>
-              </div>
             </div>
-          )}
-        </div>
-      </Card>
-    </main>
+            <Button
+              type="button"
+              size="lg"
+              className="w-full"
+              disabled={submitting}
+              onClick={() => void handleAccept()}
+            >
+              {submitting ? "Joining workspace..." : "Accept Invitation"}
+              {!submitting && <IconArrowRight size={15} />}
+            </Button>
+            <p className="text-center text-xs text-slate-500">
+              Wrong account?{" "}
+              <Link
+                href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
+                className="font-semibold text-indigo-600 hover:underline"
+              >
+                Switch account
+              </Link>
+            </p>
+          </>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">
+              Sign in with your existing account or create a new account using the invited email
+              address.
+            </p>
+            <div className="flex flex-col gap-2.5 pt-1">
+              <Link
+                href={`/register?invite=${encodeURIComponent(token)}`}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+              >
+                Create Account &amp; Accept
+                <IconArrowRight size={15} />
+              </Link>
+              <Link
+                href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Sign In to Accept
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+    </AuthShell>
   );
 }

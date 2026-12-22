@@ -4,8 +4,9 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ApiClientError } from "@edu/api-client";
-import { Alert, Button, Card, Input } from "@edu/ui";
+import { Alert, Button, Input } from "@edu/ui";
 import { createApiClient } from "@/lib/api";
+import { AuthShell } from "@/components/AuthShell";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -37,77 +38,78 @@ function ResetPasswordForm() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md items-center px-6">
-      <Card
-        className="w-full"
-        title="Reset Password"
-        description="Set a new password. All existing sessions will be signed out for security."
-      >
-        {done ? (
-          <div className="space-y-4">
-            <Alert tone="success">
-              Your password has been updated. You can now sign in with your new password.
-            </Alert>
-            <Link
-              href="/login"
-              className="block w-full rounded-lg bg-slate-900 px-4 py-2.5 text-center text-sm font-medium text-white hover:bg-slate-800"
-            >
-              Sign in
-            </Link>
+    <AuthShell
+      title="Set a new password"
+      subtitle="Completing a reset automatically revokes all existing sessions for security."
+    >
+      {done ? (
+        <div className="space-y-4">
+          <Alert tone="success">
+            Your password has been updated. Sign in now with your new credentials.
+          </Alert>
+          <Link
+            href="/login"
+            className="block w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+          >
+            Continue to Sign in
+          </Link>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error && <Alert tone="danger">{error}</Alert>}
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="token">
+              One-Time Reset Token
+            </label>
+            <Input
+              id="token"
+              required
+              minLength={16}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="Paste token from your recovery email"
+              className="font-mono text-xs"
+            />
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && <Alert tone="danger">{error}</Alert>}
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700" htmlFor="token">
-                Reset Token
-              </label>
-              <Input
-                id="token"
-                required
-                minLength={16}
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder="Paste reset token from your email"
-              />
-            </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="newPw">
+              New Password (minimum 8 characters)
+            </label>
+            <Input
+              id="newPw"
+              type="password"
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700" htmlFor="newPw">
-                New Password (minimum 8 characters)
-              </label>
-              <Input
-                id="newPw"
-                type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-              />
-            </div>
+          <div>
+            <label
+              className="mb-1.5 block text-xs font-semibold text-slate-700"
+              htmlFor="confirmPw"
+            >
+              Confirm New Password
+            </label>
+            <Input
+              id="confirmPw"
+              type="password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+          </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700" htmlFor="confirmPw">
-                Confirm New Password
-              </label>
-              <Input
-                id="confirmPw"
-                type="password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-              />
-            </div>
-
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? "Updating password..." : "Update Password"}
-            </Button>
-          </form>
-        )}
-      </Card>
-    </main>
+          <Button type="submit" size="lg" className="w-full" disabled={loading}>
+            {loading ? "Updating password..." : "Update Password"}
+          </Button>
+        </form>
+      )}
+    </AuthShell>
   );
 }
 
