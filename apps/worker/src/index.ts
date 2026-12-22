@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 
@@ -82,7 +83,7 @@ export async function startWorker() {
   console.log("[worker] BullMQ worker initialized for queues:", Object.values(QUEUE_NAMES));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   startWorker().catch((err) => {
     console.error("[worker] failed to start:", err);
     process.exit(1);

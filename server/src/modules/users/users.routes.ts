@@ -13,10 +13,12 @@ import {
   type TenantMemberView,
 } from "@edu/types";
 import { generateOpaqueToken, sha256 } from "../../core/crypto.js";
+import type { AppEnv } from "../../core/env.js";
 import { ok } from "../../core/envelope.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../../core/errors.js";
 import { requireAuth, requirePermission } from "../../core/rbac.js";
 import { requireTenantWritable } from "../../core/tenant-context.js";
+import { sendInvitationEmail, type EmailService } from "../../integrations/email.js";
 import type { InvitationRecord, PlatformStores } from "../../repositories/contracts.js";
 
 function computeInvitationStatus(inv: InvitationRecord): InvitationStatus {
@@ -46,6 +48,8 @@ export function registerUserRoutes(
   app: FastifyInstance,
   stores: PlatformStores,
   resolveTenant: (req: never) => Promise<void>,
+  env?: AppEnv,
+  emailService?: EmailService,
 ) {
   app.get(
     "/users",
@@ -110,6 +114,15 @@ export function registerUserRoutes(
         metadata: { email: input.email, roles: input.roles },
         ipAddress: request.ip,
       });
+
+      if (emailService && env) {
+        await sendInvitationEmail(emailService, env, {
+          to: input.email,
+          tenantName: tenantCtx.tenant.name,
+          roles: input.roles,
+          token: rawToken,
+        });
+      }
 
       return reply.status(201).send(
         ok({

@@ -1,13 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ApiClientError } from "@edu/api-client";
 import { Button, Card } from "@edu/ui";
 import { createApiClient } from "@/lib/api";
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = searchParams.get("next");
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
@@ -27,13 +31,18 @@ export default function LoginPage() {
         ...(totpCode ? { totpCode } : {}),
       });
 
+      if (nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")) {
+        router.push(nextPath);
+        return;
+      }
+
       const firstTenant = result.user.memberships[0];
       if (firstTenant) {
         router.push(`/t/${firstTenant.tenantSlug}/dashboard`);
       } else if (result.user.platformRoles.length > 0) {
         router.push("/platform");
       } else {
-        router.push("/");
+        router.push("/security");
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -73,9 +82,17 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700" htmlFor="password">
-              Password
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-sm font-medium text-slate-700" htmlFor="password">
+                Password
+              </label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-medium text-indigo-700 hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <input
               id="password"
               type="password"
@@ -114,8 +131,23 @@ export default function LoginPage() {
           <Button type="submit" className="w-full" disabled={loading}>
             {loading ? "Signing in..." : "Sign in"}
           </Button>
+
+          <p className="text-center text-xs text-slate-600">
+            New to the platform?{" "}
+            <Link href="/register" className="font-semibold text-slate-900 underline">
+              Create account or launch an academy
+            </Link>
+          </p>
         </form>
       </Card>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<main className="p-8 text-center text-sm text-slate-500">Loading...</main>}>
+      <LoginForm />
+    </Suspense>
   );
 }

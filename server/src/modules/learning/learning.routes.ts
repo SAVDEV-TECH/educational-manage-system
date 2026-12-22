@@ -23,6 +23,7 @@ import type { AppEnv } from "../../core/env.js";
 import { ok } from "../../core/envelope.js";
 import { AppError, ForbiddenError, NotFoundError } from "../../core/errors.js";
 import { requirePermission } from "../../core/rbac.js";
+import { createR2DownloadUrl, createStreamSignedPlayback } from "../../integrations/cloudflare.js";
 import type {
   CourseEnrolmentRecord,
   CourseLessonRecord,
@@ -473,9 +474,15 @@ export function registerLearningRoutes(
           env.MEDIA_SIGNING_SECRET,
           ttlSeconds,
         );
-        signedToken = signed.token;
+        const streamPlayback = await createStreamSignedPlayback(
+          env,
+          lesson.streamVideoUid,
+          signed.token,
+          ttlSeconds,
+        );
+        signedToken = streamPlayback.token;
         expiresAt = signed.expiresAt;
-        playbackUrl = `https://videodelivery.net/${lesson.streamVideoUid}/manifest/video.m3u8?token=${signed.token}`;
+        playbackUrl = streamPlayback.playbackUrl;
       } else if (lesson.videoPlaybackUrl) {
         playbackUrl = lesson.videoPlaybackUrl;
       }
@@ -503,7 +510,7 @@ export function registerLearningRoutes(
             sizeBytes: a.sizeBytes,
             downloadUrl:
               a.publicUrl ??
-              `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${a.storageKey}?token=${attSig.token}`,
+              createR2DownloadUrl(env, a.storageKey, attSig.token, ttlSeconds),
             expiresAt: attSig.expiresAt.toISOString(),
           };
         });

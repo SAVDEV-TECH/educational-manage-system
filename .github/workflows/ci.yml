@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Integration Tests & Build
+    runs-on: ubuntu-latest
+    env:
+      CI: "1"
+      TURBO_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable Corepack & setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      - name: Workspace Typecheck
+        run: pnpm exec turbo run typecheck --ui=stream
+
+      - name: Integration Test Suite
+        run: pnpm test:integration
+
+      - name: Production Build (API, Worker, Web)
+        run: pnpm exec turbo run build --ui=stream

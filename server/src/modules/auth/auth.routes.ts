@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import {
+  changePasswordSchema,
   ERROR_CODES,
+  forgotPasswordSchema,
   loginSchema,
   refreshSchema,
   registerSchema,
+  resetPasswordSchema,
   verifyMfaSchema,
   type AuthenticatedUserView,
 } from "@edu/types";
@@ -23,6 +26,7 @@ import type { AppEnv } from "../../core/env.js";
 import { ok } from "../../core/envelope.js";
 import { AppError, UnauthorizedError, ValidationError } from "../../core/errors.js";
 import { requireAuth } from "../../core/rbac.js";
+import { sendPasswordResetEmail, type EmailService } from "../../integrations/email.js";
 import type { PlatformStores, UserRecord } from "../../repositories/contracts.js";
 
 function computeIsUnder13(dateOfBirth?: string, isMinorUnder13Flag?: boolean): boolean {
@@ -58,8 +62,15 @@ async function buildUserView(stores: PlatformStores, user: UserRecord): Promise<
   };
 }
 
-export function registerAuthRoutes(app: FastifyInstance, stores: PlatformStores, env: AppEnv) {
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  stores: PlatformStores,
+  env: AppEnv,
+  emailService?: EmailService,
+) {
   const isProd = env.NODE_ENV === "production";
+  const authRateLimit =
+    env.NODE_ENV === "test" ? undefined : { rateLimit: { max: 25, timeWindow: "1 minute" } };
 
   function setAuthCookies(
     reply: { setCookie: (name: string, val: string, opts: Record<string, unknown>) => unknown },
@@ -346,5 +357,97 @@ export function registerAuthRoutes(app: FastifyInstance, stores: PlatformStores,
     });
 
     return reply.send(ok({ mfaEnabled: true, accessToken }));
+  });
+
+  app.post(
+    "/auth/forgot-password",
+    { ...(authRateLimit ? { config: authRateLimit } : {}) },
+    async (request, reply) => {
+      const input = forgotPasswordSchema.parse(request.body);
+      const user = await stores.users.findByEmail(input.email);
+
+      if (user && user.status === "ACTIVE") {
+        const rawToken = generateOpaqueToken(24);
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+        await stores.users.createPasswordResetToken({
+          userId: user.id,
+          tokenHash: sha256(rawToken),
+          expiresAt,
+        });
+
+        if (emailService) {
+          await sendPasswordResetEmail(emailService, env, {
+            to: user.email,
+            fullName: user.fullName,
+            token: rawToken,
+          });
+        }
+
+        await stores.audit.append({
+          actorUserId: user.id,
+          action: "auth.password_reset_requested",
+          resourceType: "user",
+          resourceId: user.id,
+          ipAddress: request.ip,
+        });
+      }
+
+      // Always return 200 to prevent account enumeration
+      return reply.send(
+        ok({
+          requested: true,
+          message: "If an account exists for that email, a password reset link has been sent.",
+        }),
+      );
+    },
+  );
+
+  app.post(
+    "/auth/reset-password",
+    { ...(authRateLimit ? { config: authRateLimit } : {}) },
+    async (request, reply) => {
+      const input = resetPasswordSchema.parse(request.body);
+      const consumed = await stores.users.consumePasswordResetToken(sha256(input.token));
+      if (!consumed) {
+        throw new ValidationError("Invalid or expired password reset token");
+      }
+
+      await stores.users.updatePasswordHash(consumed.userId, hashPassword(input.newPassword));
+      await stores.users.revokeAllSessionsForUser(consumed.userId);
+
+      await stores.audit.append({
+        actorUserId: consumed.userId,
+        action: "auth.password_reset_completed",
+        resourceType: "user",
+        resourceId: consumed.userId,
+        ipAddress: request.ip,
+      });
+
+      return reply.send(ok({ reset: true }));
+    },
+  );
+
+  app.post("/auth/change-password", async (request, reply) => {
+    const auth = requireAuth(request);
+    const input = changePasswordSchema.parse(request.body);
+    const user = await stores.users.findById(auth.userId);
+    if (!user) {
+      throw new UnauthorizedError("User not found");
+    }
+    if (!verifyPassword(input.currentPassword, user.passwordHash)) {
+      throw new UnauthorizedError("Current password is incorrect");
+    }
+
+    await stores.users.updatePasswordHash(user.id, hashPassword(input.newPassword));
+
+    await stores.audit.append({
+      actorUserId: user.id,
+      action: "auth.password_changed",
+      resourceType: "user",
+      resourceId: user.id,
+      ipAddress: request.ip,
+    });
+
+    return reply.send(ok({ changed: true }));
   });
 }

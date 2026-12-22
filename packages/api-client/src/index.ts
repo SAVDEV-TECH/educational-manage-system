@@ -13,6 +13,7 @@ import type {
   AuthenticatedUserView,
   AuthTokenResponse,
   CertificateView,
+  ChangePasswordInput,
   CourseAssignmentDetailView,
   CourseCurriculumView,
   CourseEnrolmentView,
@@ -34,6 +35,7 @@ import type {
   EntitlementListQueryInput,
   EntitlementSweepResultView,
   EntitlementView,
+  ForgotPasswordInput,
   GradeAttemptInput,
   GuardianChildOverviewView,
   GuardianLinkView,
@@ -65,6 +67,7 @@ import type {
   RejectOfflinePaymentInput,
   ReorderLessonsInput,
   ReorderModulesInput,
+  ResetPasswordInput,
   SignedPlaybackView,
   SubmitAttemptInput,
   SubmitOfflinePaymentInput,
@@ -83,6 +86,7 @@ import type {
   UpdateModuleInput,
   UpdatePackageInput,
   UpdateTenantInput,
+  VerifyMfaInput,
 } from "@edu/types";
 
 export class ApiClientError extends Error {
@@ -133,6 +137,7 @@ export class EduApiClient {
     path: string,
     init: RequestInit = {},
     tenantSlugOverride?: string,
+    allowRefreshRetry = true,
   ): Promise<{ data: T; meta?: PaginationMeta | Record<string, unknown> }> {
     const headers = new Headers(init.headers);
     if (init.body && !headers.has("Content-Type")) {
@@ -149,11 +154,29 @@ export class EduApiClient {
       headers.set("X-Tenant-Slug", tenantSlug);
     }
 
-    const response = await fetch(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
+    const base = this.config.baseUrl.replace(/\/$/, "");
+    const response = await fetch(`${base}${path}`, {
       ...init,
       headers,
       credentials: this.config.credentials ?? "include",
     });
+
+    if (
+      response.status === 401 &&
+      allowRefreshRetry &&
+      !path.startsWith("/auth/") &&
+      !this.config.getAccessToken?.()
+    ) {
+      const refreshRes = await fetch(`${base}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        credentials: this.config.credentials ?? "include",
+      }).catch(() => null);
+      if (refreshRes?.ok) {
+        return this.requestRaw<T>(path, init, tenantSlugOverride, false);
+      }
+    }
 
     const payload = (await response.json()) as ApiResponse<T>;
     if (!response.ok || !payload.success) {
@@ -207,6 +230,26 @@ export class EduApiClient {
 
   me(): Promise<{ user: AuthenticatedUserView }> {
     return this.request("/auth/me");
+  }
+
+  setupMfa(): Promise<{ secret: string; otpauthUri: string }> {
+    return this.request("/auth/mfa/setup", { method: "POST", body: "{}" });
+  }
+
+  verifyMfa(input: VerifyMfaInput): Promise<{ mfaEnabled: boolean; accessToken: string }> {
+    return this.request("/auth/mfa/verify", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  forgotPassword(input: ForgotPasswordInput): Promise<{ requested: boolean; message: string }> {
+    return this.request("/auth/forgot-password", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  resetPassword(input: ResetPasswordInput): Promise<{ reset: boolean }> {
+    return this.request("/auth/reset-password", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  changePassword(input: ChangePasswordInput): Promise<{ changed: boolean }> {
+    return this.request("/auth/change-password", { method: "POST", body: JSON.stringify(input) });
   }
 
   // Tenants
@@ -573,6 +616,23 @@ export class EduApiClient {
     return this.request(
       "/payments/checkout/paystack",
       { method: "POST", body: JSON.stringify(input) },
+      tenantSlug,
+    );
+  }
+
+  verifyPaystackPayment(
+    reference: string,
+    tenantSlug?: string,
+  ): Promise<{
+    payment: PaymentView;
+    verified: boolean;
+    alreadySettled: boolean;
+    gatewayStatus?: string;
+    entitlement?: { id: string; status: string; expiresAt: string };
+  }> {
+    return this.request(
+      "/payments/checkout/paystack/verify",
+      { method: "POST", body: JSON.stringify({ reference }) },
       tenantSlug,
     );
   }

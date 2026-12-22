@@ -94,6 +94,41 @@ export default function TenantPackagesPage() {
     void loadAll();
   }, [loadAll]);
 
+  // Verify Paystack callback automatically when redirected back with ?reference=... or ?trxref=...
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const ref = sp.get("reference") ?? sp.get("trxref");
+    if (!ref) return;
+
+    let cancelled = false;
+    createApiClient(slug)
+      .verifyPaystackPayment(ref, slug)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.verified) {
+          setNotice(
+            `Paystack payment ${ref} verified! Your course access is now active.`,
+          );
+          void loadAll();
+        } else {
+          setError(`Payment ${ref} status is ${res.gatewayStatus ?? "pending"}.`);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(
+          err instanceof ApiClientError
+            ? `${err.code}: ${err.message}`
+            : "Could not verify Paystack callback reference.",
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, loadAll]);
+
   async function handleCreatePackage(e: React.FormEvent) {
     e.preventDefault();
     if (selectedCourseIds.length === 0) {

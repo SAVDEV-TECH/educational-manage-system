@@ -31,6 +31,7 @@ import { ok } from "../../core/envelope.js";
 import { ForbiddenError, NotFoundError, ValidationError } from "../../core/errors.js";
 import { requireAnyPermission, requirePermission } from "../../core/rbac.js";
 import { requireTenantWritable } from "../../core/tenant-context.js";
+import { createR2UploadUrl, createStreamDirectUpload } from "../../integrations/cloudflare.js";
 import type {
   CourseAssignmentDetailRecord,
   CourseLessonRecord,
@@ -761,17 +762,23 @@ export function registerCourseRoutes(
       const storageKey = `tenants/${tenantCtx.tenant.id}/courses/${course.id}/${input.kind.toLowerCase()}/${uploadId}-${safeName}`;
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-      const r2Account = env?.R2_ACCOUNT_ID ?? "local-r2";
-      const r2Bucket = env?.R2_BUCKET_NAME ?? "edu-platform-local";
-      const streamAccount = env?.CLOUDFLARE_STREAM_ACCOUNT_ID ?? "local-stream";
-
-      const uploadUrl =
-        provider === "CLOUDFLARE_STREAM"
-          ? `https://upload.videodelivery.net/${streamAccount}/direct/${uploadId}`
-          : `https://${r2Account}.r2.cloudflarestorage.com/${r2Bucket}/${storageKey}`;
+      let uploadUrl: string;
+      let resolvedUploadId: string = uploadId;
+      if (provider === "CLOUDFLARE_STREAM") {
+        const direct = await createStreamDirectUpload(env, {
+          uploadId,
+          tenantId: tenantCtx.tenant.id,
+          courseId: course.id,
+          fileName: safeName,
+        });
+        uploadUrl = direct.uploadUrl;
+        resolvedUploadId = direct.uid;
+      } else {
+        uploadUrl = createR2UploadUrl(env, storageKey, 15 * 60);
+      }
 
       const intent: MediaUploadIntentView = {
-        uploadId,
+        uploadId: resolvedUploadId,
         provider,
         storageKey,
         uploadUrl,

@@ -27,6 +27,11 @@ import {
 } from "../../core/errors.js";
 import { requirePermission } from "../../core/rbac.js";
 import { requireTenantWritable } from "../../core/tenant-context.js";
+import { createR2UploadUrl } from "../../integrations/cloudflare.js";
+import {
+  initializePaystackTransaction,
+  verifyPaystackTransaction,
+} from "../../integrations/paystack.js";
 import type {
   LearningPackageRecord,
   PackageSnapshot,
@@ -215,7 +220,23 @@ export function registerPaymentRoutes(
         env.PLATFORM_FEE_BPS,
       );
       const reference = `edu_${tenantCtx.tenant.slug}_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-      const accessCode = `ac_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      const payerEmail = request.auth!.email;
+      const defaultCallbackUrl = `${env.APP_BASE_URL.replace(/\/$/, "")}/t/${tenantCtx.tenant.slug}/packages`;
+
+      const paystackInit = await initializePaystackTransaction(env, {
+        email: payerEmail,
+        amountKobo: pkg.priceKobo,
+        reference,
+        callbackUrl: input.callbackUrl ?? defaultCallbackUrl,
+        subaccountCode: tenantCtx.tenant.paystackSubaccountCode,
+        platformFeeKobo,
+        metadata: {
+          tenantId: tenantCtx.tenant.id,
+          tenantSlug: tenantCtx.tenant.slug,
+          packageId: pkg.id,
+          studentUserId,
+        },
+      });
 
       const payment = await stores.commercial.createPayment({
         tenantId: tenantCtx.tenant.id,
@@ -226,7 +247,7 @@ export function registerPaymentRoutes(
         amountKobo: pkg.priceKobo,
         platformFeeKobo,
         institutionNetKobo,
-        reference,
+        reference: paystackInit.reference,
         externalReference: null,
         paystackSubaccountCode: tenantCtx.tenant.paystackSubaccountCode,
         receiptStorageKey: null,
@@ -241,7 +262,8 @@ export function registerPaymentRoutes(
         resourceType: "payment",
         resourceId: payment.id,
         metadata: {
-          reference,
+          reference: paystackInit.reference,
+          providerMode: paystackInit.mode,
           packageId: pkg.id,
           studentUserId,
           amountKobo: payment.amountKobo,
@@ -253,9 +275,9 @@ export function registerPaymentRoutes(
 
       const checkout: PaystackCheckoutView = {
         payment: toPaymentView(payment),
-        authorizationUrl: `https://checkout.paystack.com/${accessCode}`,
-        accessCode,
-        reference,
+        authorizationUrl: paystackInit.authorizationUrl,
+        accessCode: paystackInit.accessCode,
+        reference: paystackInit.reference,
         split: {
           subaccountCode: tenantCtx.tenant.paystackSubaccountCode,
           platformFeeKobo,
@@ -264,6 +286,98 @@ export function registerPaymentRoutes(
       };
 
       return reply.status(201).send(ok(checkout));
+    },
+  );
+
+  app.post(
+    "/payments/checkout/paystack/verify",
+    { preHandler: [resolveTenant as never, requirePermission(PERMISSIONS.TENANT_READ)] },
+    async (request, reply) => {
+      const tenantCtx = request.tenantCtx!;
+      const body = z.object({ reference: z.string().min(4).max(120) }).parse(request.body);
+      const payment = await stores.commercial.findPaymentByReference(body.reference);
+      if (!payment || payment.tenantId !== tenantCtx.tenant.id) {
+        throw new NotFoundError("Payment reference not found");
+      }
+
+      const actorId = request.auth!.userId;
+      const isFinance = tenantCtx.permissions.has(PERMISSIONS.PAYMENTS_READ);
+      if (!isFinance && payment.studentUserId !== actorId && payment.submittedByUserId !== actorId) {
+        throw new ForbiddenError("You are not authorized to verify this payment");
+      }
+
+      if (payment.status === "SUCCEEDED") {
+        return reply.send(
+          ok({
+            payment: toPaymentView(payment),
+            verified: true,
+            alreadySettled: true,
+          }),
+        );
+      }
+
+      const verification = await verifyPaystackTransaction(env, payment.reference);
+      if (!verification.verified) {
+        return reply.send(
+          ok({
+            payment: toPaymentView(payment),
+            verified: false,
+            alreadySettled: false,
+            gatewayStatus: verification.gatewayStatus,
+          }),
+        );
+      }
+
+      if (verification.amountKobo !== null && verification.amountKobo !== payment.amountKobo) {
+        throw new ValidationError("Verified Paystack amount does not match payment record");
+      }
+      if (verification.currency !== "NGN") {
+        throw new ValidationError("Verified Paystack currency mismatch");
+      }
+
+      const now = new Date();
+      const settled = await stores.commercial.updatePayment(payment.tenantId, payment.id, {
+        status: "SUCCEEDED",
+        approvedAt: now,
+      });
+      const { entitlement, enrolments } = await activatePaymentEntitlement(stores, settled, now);
+
+      await stores.notifications.create({
+        tenantId: payment.tenantId,
+        userId: payment.studentUserId,
+        type: "PAYMENT_APPROVED",
+        title: `Payment Confirmed: ${settled.packageName}`,
+        body: `Your Paystack payment (${payment.reference}) was verified and your courses are unlocked.`,
+        metadata: { paymentId: payment.id, entitlementId: entitlement.id },
+      });
+
+      await stores.audit.append({
+        tenantId: payment.tenantId,
+        actorUserId: actorId,
+        action: "payments.paystack_verified",
+        resourceType: "payment",
+        resourceId: payment.id,
+        metadata: {
+          reference: payment.reference,
+          providerMode: verification.mode,
+          entitlementId: entitlement.id,
+          enrolmentCount: enrolments.length,
+        },
+        ipAddress: request.ip,
+      });
+
+      return reply.send(
+        ok({
+          payment: toPaymentView(settled),
+          verified: true,
+          alreadySettled: false,
+          entitlement: {
+            id: entitlement.id,
+            status: entitlement.status,
+            expiresAt: entitlement.expiresAt.toISOString(),
+          },
+        }),
+      );
     },
   );
 
@@ -286,7 +400,7 @@ export function registerPaymentRoutes(
         uploadId,
         provider: "CLOUDFLARE_R2",
         storageKey,
-        uploadUrl: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${storageKey}`,
+        uploadUrl: createR2UploadUrl(env, storageKey, 15 * 60),
         method: "PUT",
         expiresAt,
         maxSizeBytes: MAX_RECEIPT_SIZE_BYTES,

@@ -33,6 +33,26 @@ export const verifyMfaSchema = z.object({
 
 export type VerifyMfaInput = z.infer<typeof verifyMfaSchema>;
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().email().max(255).transform((v) => v.trim().toLowerCase()),
+});
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(16).max(256).transform((v) => v.trim()),
+  newPassword: z.string().min(8).max(128),
+});
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8).max(128),
+});
+
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
 export interface AuthenticatedTenantMembership {
   tenantId: string;
   tenantSlug: string;

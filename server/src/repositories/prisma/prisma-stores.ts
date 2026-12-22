@@ -183,6 +183,12 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
           data: { mfaEnabled, mfaSecretEncrypted },
         });
       },
+      async updatePasswordHash(userId, passwordHash) {
+        await prisma.user.update({
+          where: { id: userId },
+          data: { passwordHash },
+        });
+      },
       async createSession(input) {
         return prisma.session.create({ data: input });
       },
@@ -200,6 +206,29 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
           where: { familyId, revokedAt: null },
           data: { revokedAt: new Date() },
         });
+      },
+      async revokeAllSessionsForUser(userId) {
+        await prisma.session.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      },
+      async createPasswordResetToken(input) {
+        return prisma.passwordResetToken.create({ data: input });
+      },
+      async consumePasswordResetToken(tokenHash, now = new Date()) {
+        const existing = await prisma.passwordResetToken.findUnique({
+          where: { tokenHash },
+        });
+        if (!existing || existing.usedAt || existing.expiresAt.getTime() <= now.getTime()) {
+          return null;
+        }
+        const updated = await prisma.passwordResetToken.updateMany({
+          where: { id: existing.id, usedAt: null },
+          data: { usedAt: now },
+        });
+        if (updated.count === 0) return null;
+        return { ...existing, usedAt: now };
       },
     },
 
@@ -2665,6 +2694,15 @@ export function createPrismaStores(prisma: PrismaClient, enableRls = false): Pla
           items: rows.map((r) => ({ ...r, metadata: (r.metadata ?? {}) as Record<string, unknown> })),
         };
       },
+    },
+
+    checkHealth: async () => {
+      try {
+        await prisma.$queryRaw`SELECT 1`;
+        return true;
+      } catch {
+        return false;
+      }
     },
   };
 }

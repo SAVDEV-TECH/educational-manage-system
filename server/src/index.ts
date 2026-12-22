@@ -1,12 +1,13 @@
 import { PrismaClient } from "@prisma/client";
 import { buildApp } from "./app.js";
-import { loadEnv } from "./core/env.js";
+import { assertProductionEnv, loadEnv } from "./core/env.js";
 import { seedInMemoryDemoData } from "./demo-seed.js";
 import { createInMemoryStores } from "./repositories/memory/in-memory-stores.js";
 import { createPrismaStores } from "./repositories/prisma/prisma-stores.js";
 
 async function start() {
   const env = loadEnv();
+  assertProductionEnv(env);
   const useInMemory =
     process.env.USE_IN_MEMORY_STORE === "true" || !env.DATABASE_URL;
 

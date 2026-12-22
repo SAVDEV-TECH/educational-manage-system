@@ -32,6 +32,7 @@ import type {
   NotificationRecord,
   NotificationsRepository,
   PackageSnapshot,
+  PasswordResetTokenRecord,
   PaymentRecord,
   PlatformStores,
   PlatformTenantSummaryRecord,
@@ -47,6 +48,7 @@ export function createInMemoryStores(): PlatformStores {
   const users = new Map<string, UserRecord>();
   const usersByEmail = new Map<string, string>();
   const sessions = new Map<string, SessionRecord>();
+  const passwordResetTokens = new Map<string, PasswordResetTokenRecord>();
   const tenants = new Map<string, TenantRecord>();
   const tenantPlans = new Map<string, { planCode: string; subscriptionStatus: string }>();
   const tenantsBySlug = new Map<string, string>();
@@ -109,6 +111,11 @@ export function createInMemoryStores(): PlatformStores {
       user.mfaEnabled = mfaEnabled;
       user.mfaSecretEncrypted = mfaSecretEncrypted;
     },
+    async updatePasswordHash(userId, passwordHash) {
+      const user = users.get(userId);
+      if (!user) throw new NotFoundError("User not found");
+      user.passwordHash = passwordHash;
+    },
     async createSession(input) {
       const session: SessionRecord = {
         id: randomUUID(),
@@ -140,6 +147,34 @@ export function createInMemoryStores(): PlatformStores {
           s.revokedAt = new Date();
         }
       }
+    },
+    async revokeAllSessionsForUser(userId) {
+      const now = new Date();
+      for (const s of sessions.values()) {
+        if (s.userId === userId && !s.revokedAt) {
+          s.revokedAt = now;
+        }
+      }
+    },
+    async createPasswordResetToken(input) {
+      const record: PasswordResetTokenRecord = {
+        id: randomUUID(),
+        userId: input.userId,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        usedAt: null,
+        createdAt: new Date(),
+      };
+      passwordResetTokens.set(record.tokenHash, record);
+      return record;
+    },
+    async consumePasswordResetToken(tokenHash, now = new Date()) {
+      const record = passwordResetTokens.get(tokenHash);
+      if (!record || record.usedAt || record.expiresAt.getTime() <= now.getTime()) {
+        return null;
+      }
+      record.usedAt = now;
+      return record;
     },
   };
 
@@ -1759,5 +1794,6 @@ export function createInMemoryStores(): PlatformStores {
     notifications: notificationsRepo,
     consents: consentRepo,
     audit: auditRepo,
+    checkHealth: async () => true,
   };
 }

@@ -5,7 +5,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto max-w-5xl px-6 py-16">
       <div className="flex flex-col gap-4">
-        <Badge tone="brand">v1 Web MVP · Phases 1–6 Complete</Badge>
+        <Badge tone="brand">Production-Ready SaaS · Phases 1–7</Badge>
         <h1 className="text-4xl font-bold tracking-tight text-slate-900">
           Multi-Tenant Educational Platform
         </h1>
@@ -19,6 +19,12 @@ export default function HomePage() {
             className="inline-flex items-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800"
           >
             Sign in to Workspace
+          </Link>
+          <Link
+            href="/register"
+            className="inline-flex items-center rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"
+          >
+            Create Account / Launch Academy
           </Link>
           <Link
             href="/t/acme-academy/dashboard"

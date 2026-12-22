@@ -6,6 +6,7 @@ import { verifyAccessToken } from "./core/crypto.js";
 import { loadEnv, type AppEnv } from "./core/env.js";
 import { errorHandler, ok } from "./core/envelope.js";
 import { buildTenantMiddleware } from "./core/tenant-context.js";
+import { createEmailService, type EmailService } from "./integrations/email.js";
 import { registerAnalyticsRoutes } from "./modules/analytics/analytics.routes.js";
 import { registerAssessmentRoutes } from "./modules/assessments/assessments.routes.js";
 import { registerAuditRoutes } from "./modules/audit/audit.routes.js";
@@ -24,15 +25,31 @@ export interface BuildAppOptions {
   stores: PlatformStores;
   env?: AppEnv;
   logger?: boolean;
+  emailService?: EmailService;
 }
 
 export async function buildApp(options: BuildAppOptions) {
   const env = options.env ?? loadEnv();
+  const emailService = options.emailService ?? createEmailService(env);
   const app = Fastify({
     logger: options.logger ?? false,
+    trustProxy: env.TRUST_PROXY,
   });
 
   app.setErrorHandler(errorHandler);
+
+  // Baseline security headers & request correlation ID
+  app.addHook("onSend", async (request, reply, payload) => {
+    reply.header("X-Request-Id", request.id);
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (env.NODE_ENV === "production") {
+      reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    return payload;
+  });
 
   const allowedOrigins = new Set(
     env.CORS_ORIGIN.split(",")
@@ -100,11 +117,26 @@ export async function buildApp(options: BuildAppOptions) {
     return reply.send(ok({ status: "ok", env: env.APP_ENV }));
   });
 
+  app.get("/health/live", async (_request, reply) => {
+    return reply.send(ok({ status: "alive", env: env.APP_ENV }));
+  });
+
+  app.get("/health/ready", async (_request, reply) => {
+    const dbHealthy = options.stores.checkHealth ? await options.stores.checkHealth() : true;
+    if (!dbHealthy) {
+      return reply.status(503).send({
+        success: false,
+        error: { code: "SERVICE_UNAVAILABLE", message: "Database readiness check failed" },
+      });
+    }
+    return reply.send(ok({ status: "ready", db: "ok", env: env.APP_ENV }));
+  });
+
   await app.register(
     async (v1) => {
-      registerAuthRoutes(v1, options.stores, env);
+      registerAuthRoutes(v1, options.stores, env, emailService);
       registerTenantRoutes(v1, options.stores, resolveTenant as never);
-      registerUserRoutes(v1, options.stores, resolveTenant as never);
+      registerUserRoutes(v1, options.stores, resolveTenant as never, env, emailService);
       registerCourseRoutes(v1, options.stores, resolveTenant as never, env);
       registerPackageRoutes(v1, options.stores, resolveTenant as never);
       registerPaymentRoutes(v1, options.stores, resolveTenant as never, env);

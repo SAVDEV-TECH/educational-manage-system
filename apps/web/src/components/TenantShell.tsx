@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Badge, Button } from "@edu/ui";
 import type { NotificationFeedView, TenantView } from "@edu/types";
 import { createApiClient } from "@/lib/api";
@@ -15,6 +15,7 @@ export interface TenantShellProps {
 
 export function TenantShell({ slug, tenant, children }: TenantShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const [notifOpen, setNotifOpen] = useState(false);
   const [feed, setFeed] = useState<NotificationFeedView | null>(null);
 
@@ -120,17 +121,30 @@ export function TenantShell({ slug, tenant, children }: TenantShellProps) {
             </button>
 
             <Link
+              href="/security"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Account &amp; MFA
+            </Link>
+            <Link
               href="/platform"
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
-              Platform Admin
+              Platform
             </Link>
-            <Link
-              href="/login"
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await createApiClient(slug).logout();
+                } finally {
+                  router.push("/login");
+                }
+              }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              Switch Account
-            </Link>
+              Sign out
+            </button>
 
             {notifOpen && (
               <div className="absolute top-10 right-0 z-30 w-80 rounded-xl border border-slate-200 bg-white p-4 shadow-lg">

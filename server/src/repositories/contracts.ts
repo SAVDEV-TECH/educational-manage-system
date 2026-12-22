@@ -48,6 +48,15 @@ export interface SessionRecord {
   createdAt: Date;
 }
 
+export interface PasswordResetTokenRecord {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
+}
+
 export interface TenantRecord {
   id: string;
   name: string;
@@ -254,6 +263,7 @@ export interface UserRepository {
     platformRoles?: PlatformRole[];
   }): Promise<UserRecord>;
   updateMfa(userId: string, mfaEnabled: boolean, mfaSecretEncrypted: string | null): Promise<void>;
+  updatePasswordHash(userId: string, passwordHash: string): Promise<void>;
   createSession(input: {
     userId: string;
     refreshTokenHash: string;
@@ -265,6 +275,13 @@ export interface UserRepository {
   findSessionByRefreshHash(hash: string): Promise<SessionRecord | null>;
   revokeSession(sessionId: string): Promise<void>;
   revokeSessionFamily(familyId: string): Promise<void>;
+  revokeAllSessionsForUser(userId: string): Promise<void>;
+  createPasswordResetToken(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<PasswordResetTokenRecord>;
+  consumePasswordResetToken(tokenHash: string, now?: Date): Promise<PasswordResetTokenRecord | null>;
 }
 
 export interface TenantPatch {
@@ -946,4 +963,5 @@ export interface PlatformStores {
   notifications: NotificationsRepository;
   consents: ConsentRepository;
   audit: AuditRepository;
+  checkHealth?: () => Promise<boolean>;
 }
